@@ -249,6 +249,50 @@ export function Dashboard() {
   }, [alertsSource, loadRegionDetails, metrics.backendStatus, timeframe]);
 
   useEffect(() => {
+    let rafId: number | null = null;
+
+    const syncActiveSection = () => {
+      rafId = null;
+      const doc = document.documentElement;
+      const atBottom =
+        window.scrollY > 40 &&
+        window.scrollY + window.innerHeight >= doc.scrollHeight - 24;
+      const anchorY = 180;
+
+      const prevEl = document.getElementById("prevention-afforestation");
+      const openEl = document.getElementById("open-data");
+
+      let nextSection: BhoomiNavSection = "live-monitor";
+      if (atBottom && openEl) {
+        nextSection = "open-data";
+      } else {
+        if (prevEl && prevEl.getBoundingClientRect().top <= anchorY) {
+          nextSection = "prevention-afforestation";
+        }
+        if (openEl && openEl.getBoundingClientRect().top <= anchorY) {
+          nextSection = "open-data";
+        }
+      }
+
+      setActiveSection((prev) => (prev === nextSection ? prev : nextSection));
+    };
+
+    const onScroll = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(syncActiveSection);
+    };
+
+    syncActiveSection();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     return () => {
       inspectorAbortRef.current?.abort();
     };

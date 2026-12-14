@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { RiLeafLine, RiRefreshLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import type { BackendWakeStatus } from "@/services/bhoomiApi";
@@ -60,6 +60,12 @@ export interface NavbarProps {
   className?: string;
 }
 
+const TOP_ALWAYS_VISIBLE_Y = 40;
+const HIDE_AFTER_Y = 72;
+const DOWN_HIDE_THRESHOLD_PX = 8;
+const UP_REVEAL_THRESHOLD_PX = 6;
+const SECTION_SHIFT_SUPPRESS_MS = 950;
+
 export function Navbar({
   activeSection = "live-monitor",
   onSelectSection,
@@ -68,24 +74,143 @@ export function Navbar({
   backendStatus = "waking",
   className,
 }: NavbarProps) {
+  const [isHidden, setIsHidden] = useState(
+    () => typeof window !== "undefined" && window.scrollY > HIDE_AFTER_Y,
+  );
+  const lastScrollYRef = useRef(0);
+  const downAccumRef = useRef(0);
+  const upAccumRef = useRef(0);
+  const suppressUpRevealUntilRef = useRef(0);
+  const rafIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const getClampedScrollY = () => {
+      const doc = document.documentElement;
+      const maxScroll = Math.max(0, doc.scrollHeight - window.innerHeight);
+      return Math.max(0, Math.min(window.scrollY, maxScroll));
+    };
+
+    lastScrollYRef.current = getClampedScrollY();
+
+    const updateFromScroll = () => {
+      rafIdRef.current = null;
+      const currentY = getClampedScrollY();
+      const delta = currentY - lastScrollYRef.current;
+      lastScrollYRef.current = currentY;
+
+      if (currentY <= TOP_ALWAYS_VISIBLE_Y) {
+        downAccumRef.current = 0;
+        upAccumRef.current = 0;
+        if (performance.now() >= suppressUpRevealUntilRef.current) {
+          setIsHidden(false);
+        }
+        return;
+      }
+
+      // While a programmatic section jump settles, keep the bar hidden unless
+      // the user starts scrolling up manually (which clears the lock).
+      if (performance.now() < suppressUpRevealUntilRef.current) {
+        downAccumRef.current = 0;
+        upAccumRef.current = 0;
+        return;
+      }
+
+      if (delta > 0) {
+        upAccumRef.current = 0;
+        downAccumRef.current += delta;
+        if (
+          currentY > HIDE_AFTER_Y &&
+          downAccumRef.current >= DOWN_HIDE_THRESHOLD_PX
+        ) {
+          setIsHidden(true);
+        }
+      } else if (delta < 0) {
+        downAccumRef.current = 0;
+        upAccumRef.current += -delta;
+        if (upAccumRef.current >= UP_REVEAL_THRESHOLD_PX) {
+          setIsHidden(false);
+        }
+      }
+    };
+
+    const onScroll = () => {
+      if (rafIdRef.current !== null) return;
+      rafIdRef.current = window.requestAnimationFrame(updateFromScroll);
+    };
+
+    // Cancel programmatic jump suppression immediately on any user wheel,
+    // touch, or key scroll input so a slight upward scroll reveals at once.
+    const cancelProgrammaticLock = () => {
+      suppressUpRevealUntilRef.current = 0;
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key === "ArrowUp" ||
+        event.key === "PageUp" ||
+        event.key === "Home"
+      ) {
+        suppressUpRevealUntilRef.current = 0;
+      }
+    };
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("wheel", cancelProgrammaticLock, { passive: true });
+    window.addEventListener("touchstart", cancelProgrammaticLock, {
+      passive: true,
+    });
+    window.addEventListener("keydown", onKeyDown, { passive: true });
+
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("wheel", cancelProgrammaticLock);
+      window.removeEventListener("touchstart", cancelProgrammaticLock);
+      window.removeEventListener("keydown", onKeyDown);
+      if (rafIdRef.current !== null) {
+        window.cancelAnimationFrame(rafIdRef.current);
+      }
+    };
+  }, []);
+
   const statusMeta = STATUS_PILL_META[backendStatus];
   const handleLinkClick = (
     event: MouseEvent<HTMLAnchorElement>,
     section: BhoomiNavSection,
   ) => {
+    downAccumRef.current = 0;
+    upAccumRef.current = 0;
+
+    if (section === "live-monitor") {
+      suppressUpRevealUntilRef.current = 0;
+      setIsHidden(false);
+    } else {
+      suppressUpRevealUntilRef.current =
+        performance.now() + SECTION_SHIFT_SUPPRESS_MS;
+      setIsHidden(true);
+    }
+
     if (!onSelectSection) return;
     event.preventDefault();
     onSelectSection(section);
   };
 
   return (
-    <div
+    <header
+      onFocusCapture={() => setIsHidden(false)}
       className={cx(
         "pointer-events-none sticky top-4 z-40 mx-auto w-full max-w-7xl px-4 sm:px-6",
         className,
       )}
     >
-      <div className="bhoomi-glass-lite pointer-events-auto w-full rounded-2xl border border-mineral-border px-3 py-2 shadow-sidebar">
+      <div
+        className={cx(
+          "bhoomi-glass-lite w-full rounded-2xl border border-mineral-border px-3 py-2 shadow-sidebar",
+          "transition-[transform,opacity] duration-200 ease-out will-change-transform motion-reduce:transition-none",
+          isHidden
+            ? "pointer-events-none -translate-y-[calc(100%+2rem)] opacity-0"
+            : "pointer-events-auto translate-y-0 opacity-100",
+        )}
+      >
         <div className="relative flex flex-wrap items-center justify-between gap-3">
           <a
             href="#live-monitor"
@@ -161,6 +286,6 @@ export function Navbar({
           </div>
         </div>
       </div>
-    </div>
+    </header>
   );
 }
