@@ -1,12 +1,24 @@
 """Backend geospatial and model inference services for Project Bhoomi."""
 
 from app.services.cache import (
+    CUSTOM_CHIP_HEIGHT,
+    CUSTOM_CHIP_WIDTH,
     DEFAULT_CHIP_CACHE_DIR,
     DEFAULT_REGION_CACHE_TTL_SECONDS,
     CachedRegionTelemetry,
     ImageryKind,
+    NoCloudFreeSceneError,
     RegionCacheService,
+    build_custom_region_id,
+    compute_bbox_from_radius,
     get_region_cache_service,
+)
+from app.services.geocode import (
+    GEOCODE_CACHE_TTL_SECONDS,
+    NOMINATIM_SEARCH_URL,
+    NOMINATIM_USER_AGENT,
+    GeocodeService,
+    get_geocode_service,
 )
 from app.services.sentinel_stac import (
     DEFAULT_BASELINE_DATETIME,
@@ -39,6 +51,8 @@ from app.services.unet_engine import (
 )
 
 __all__ = [
+    "CUSTOM_CHIP_HEIGHT",
+    "CUSTOM_CHIP_WIDTH",
     "CachedRegionTelemetry",
     "DEFAULT_BASELINE_DATETIME",
     "DEFAULT_CHIP_CACHE_DIR",
@@ -50,7 +64,12 @@ __all__ = [
     "DEFAULT_MASK_WIDTH",
     "DEFAULT_MAX_CLOUD_COVER",
     "DEFAULT_REGION_CACHE_TTL_SECONDS",
+    "GEOCODE_CACHE_TTL_SECONDS",
+    "GeocodeService",
     "ImageryKind",
+    "NOMINATIM_SEARCH_URL",
+    "NOMINATIM_USER_AGENT",
+    "NoCloudFreeSceneError",
     "ONNX_INPUT_SIZE",
     "RegionCacheService",
     "SceneAssets",
@@ -58,9 +77,12 @@ __all__ = [
     "SentinelStacService",
     "UnetEngine",
     "UnetSegmentationResult",
+    "build_custom_region_id",
+    "compute_bbox_from_radius",
     "compute_ndvi",
     "encode_rgb_webp",
     "extract_scene_assets",
+    "get_geocode_service",
     "get_region_cache_service",
     "get_sentinel_stac_service",
     "get_unet_engine",

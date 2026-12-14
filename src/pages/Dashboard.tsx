@@ -20,6 +20,7 @@ import {
 import { ErrorBoundary } from "@/components/ui";
 import { useOverviewMetrics } from "@/hooks/useOverviewMetrics";
 import {
+  analyzeRegion,
   buildFallbackRegionDetail,
   fetchAlertsGeoJson,
   fetchRegionById,
@@ -84,9 +85,13 @@ export function Dashboard() {
   const [inspectedImagery, setInspectedImagery] = useState<
     SentinelImageryMetadata | undefined
   >(INITIAL_DETAIL.imagery);
+  const [customTarget, setCustomTarget] = useState<
+    readonly [number, number] | null
+  >(null);
+  const [statusNote, setStatusNote] = useState<string | undefined>(undefined);
 
   const [timeframe, setTimeframe] = useState<MapTimeframe>("2026");
-  const [baseLayer, setBaseLayer] = useState<MapBaseLayer>("ndvi");
+  const [baseLayer, setBaseLayer] = useState<MapBaseLayer>("true-color");
   const [showAlertPolygons, setShowAlertPolygons] = useState<boolean>(true);
   const [isInspecting, setIsInspecting] = useState<boolean>(false);
 
@@ -131,6 +136,7 @@ export function Dashboard() {
 
           setInspectedSector(result.data.sector);
           setInspectedImagery(result.data.imagery);
+          setStatusNote(result.data.statusNote);
           setIsInspecting(false);
         } catch (error) {
           if (error instanceof DOMException && error.name === "AbortError") {
@@ -201,10 +207,47 @@ export function Dashboard() {
 
   const handleSelectSector = useCallback(
     (sectorId: string) => {
+      setCustomTarget(null);
       setSelectedSectorId(sectorId);
       loadRegionDetails(sectorId, INSPECTOR_REVEAL_DELAY_MS, timeframe);
     },
     [loadRegionDetails, timeframe],
+  );
+
+  const handleInspectCoordinates = useCallback(
+    (lat: number, lon: number, label?: string) => {
+      inspectorAbortRef.current?.abort();
+      const controller = new AbortController();
+      inspectorAbortRef.current = controller;
+
+      setCustomTarget([lat, lon]);
+      setIsInspecting(true);
+      setStatusNote(undefined);
+
+      void (async () => {
+        try {
+          const result = await analyzeRegion(
+            { lat, lon, radiusKm: 4.0, label },
+            { signal: controller.signal },
+          );
+          if (controller.signal.aborted) return;
+
+          setSelectedSectorId(result.data.sector.properties.id);
+          setInspectedSector(result.data.sector);
+          setInspectedImagery(result.data.imagery);
+          setStatusNote(result.data.statusNote);
+          setIsInspecting(false);
+        } catch (error) {
+          if (error instanceof DOMException && error.name === "AbortError") {
+            return;
+          }
+          if (!controller.signal.aborted) {
+            setIsInspecting(false);
+          }
+        }
+      })();
+    },
+    [],
   );
 
   const handleTimeframeChange = useCallback(
@@ -247,7 +290,7 @@ export function Dashboard() {
         isReplaying={metrics.isLoading}
       />
 
-      <main className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 pt-8 pb-16 sm:px-6">
+      <main className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-4 pt-8 pb-16 sm:px-6">
         <ErrorBoundary
           title="Overview Telemetry Unavailable"
           description="Could not render global and regional forest cover KPIs. Retry to reload overview metrics."
@@ -258,9 +301,9 @@ export function Dashboard() {
 
         <section
           aria-label="Interactive spatial monitoring workspace"
-          className="grid grid-cols-1 gap-5 lg:grid-cols-12"
+          className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.22fr)_minmax(460px,1fr)]"
         >
-          <div className="lg:col-span-8">
+          <div className="min-w-0">
             <ErrorBoundary
               title="Spatial Map Unavailable"
               description="The Leaflet satellite workspace failed to initialize. Retry to remount the map layer."
@@ -271,6 +314,8 @@ export function Dashboard() {
                   sectors={sectors}
                   selectedSectorId={selectedSectorId}
                   onSelectSector={handleSelectSector}
+                  onInspectCoordinates={handleInspectCoordinates}
+                  customTarget={customTarget}
                   timeframe={timeframe}
                   onTimeframeChange={handleTimeframeChange}
                   baseLayer={baseLayer}
@@ -282,7 +327,7 @@ export function Dashboard() {
             </ErrorBoundary>
           </div>
 
-          <div className="lg:col-span-4">
+          <div className="min-w-0">
             <ErrorBoundary
               title="Region Inspector Unavailable"
               description="Unable to render sector details. Retry or select another polygon on the map."
@@ -298,6 +343,7 @@ export function Dashboard() {
               <RegionInspector
                 sector={activeSector}
                 imagery={inspectedImagery}
+                statusNote={statusNote}
                 timeframe={timeframe}
                 isLoading={isInspecting}
               />

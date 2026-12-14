@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 SeverityLevel = Literal["healthy", "warning", "critical"]
 
@@ -54,6 +54,7 @@ class RegionDetail(BaseModel):
     ndvi_current: float = Field(..., ge=-1.0, le=1.0)
     ndvi_delta: float = Field(..., ge=-2.0, le=2.0)
     severity: SeverityLevel
+    status_note: str | None = None
 
     @model_validator(mode="after")
     def _validate_bbox(self) -> RegionDetail:
@@ -113,3 +114,41 @@ class AlertGeoJSONCollection(BaseModel):
     type: Literal["FeatureCollection"] = "FeatureCollection"
     features: list[AlertGeoJSONFeature]
 
+
+class AnalyzeCoordinatesRequest(BaseModel):
+    """Request payload for on-demand Sentinel-2 + U-Net coordinate analysis."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lat: float = Field(..., ge=-85.0, le=85.0)
+    lon: float = Field(..., ge=-180.0, le=180.0)
+    radius_km: float = Field(default=4.0)
+    label: str | None = Field(default=None, max_length=160)
+
+    @field_validator("radius_km", mode="before")
+    @classmethod
+    def _clamp_radius_km(cls, value: object) -> float:
+        radius = float(value) if value is not None else 4.0
+        return max(1.0, min(12.0, radius))
+
+
+class GeocodeResult(BaseModel):
+    """Single place candidate returned from OpenStreetMap Nominatim proxy."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: str
+    lat: float
+    lon: float
+    type: str = "place"
+    boundingbox: tuple[float, float, float, float] | None = None
+
+
+class GeocodeResponse(BaseModel):
+    """Response wrapper for `GET /api/v1/geocode`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    query: str
+    results: list[GeocodeResult]
+    cached: bool = False

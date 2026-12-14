@@ -125,6 +125,8 @@ def _rasterio_env(timeout_seconds: float) -> rasterio.Env:
         GDAL_HTTP_CONNECTTIMEOUT=str(int(math.ceil(connect_timeout))),
         GDAL_HTTP_MAX_RETRY="1",
         GDAL_HTTP_MULTIPLEX="YES",
+        VSI_CACHE="TRUE",
+        VSI_CACHE_SIZE="26214400",
     )
 
 
@@ -600,17 +602,13 @@ class SentinelStacService:
         )
         return Client.open(self.stac_api_url, stac_io=stac_io)
 
-    def fetch_scene_pair(
+    def _fetch_baseline(
         self,
         bbox: BBox,
-        *,
-        baseline_datetime: str = DEFAULT_BASELINE_DATETIME,
-        current_datetime: str = DEFAULT_CURRENT_DATETIME,
-        max_cloud_cover: float = DEFAULT_MAX_CLOUD_COVER,
-    ) -> tuple[SceneAssets, SceneAssets]:
-        """Query Element 84 Earth Search for 2024 baseline and 2026 current low-cloud passes."""
+        baseline_datetime: str,
+        max_cloud_cover: float,
+    ) -> SceneAssets | None:
         client = self._open_client()
-
         baseline = _query_scene_for_window(
             client,
             bbox,
@@ -628,7 +626,15 @@ class SentinelStacService:
                 max_cloud_cover=max_cloud_cover,
                 prefer_lowest_cloud=True,
             )
+        return baseline
 
+    def _fetch_current(
+        self,
+        bbox: BBox,
+        current_datetime: str,
+        max_cloud_cover: float,
+    ) -> SceneAssets | None:
+        client = self._open_client()
         current = _query_scene_for_window(
             client,
             bbox,
@@ -646,6 +652,32 @@ class SentinelStacService:
                 max_cloud_cover=max_cloud_cover,
                 prefer_lowest_cloud=False,
             )
+        return current
+
+    def fetch_scene_pair(
+        self,
+        bbox: BBox,
+        *,
+        baseline_datetime: str = DEFAULT_BASELINE_DATETIME,
+        current_datetime: str = DEFAULT_CURRENT_DATETIME,
+        max_cloud_cover: float = DEFAULT_MAX_CLOUD_COVER,
+    ) -> tuple[SceneAssets, SceneAssets]:
+        """Query Element 84 Earth Search for 2024 baseline and 2026 current low-cloud passes."""
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            base_fut = pool.submit(
+                self._fetch_baseline,
+                bbox,
+                baseline_datetime,
+                max_cloud_cover,
+            )
+            curr_fut = pool.submit(
+                self._fetch_current,
+                bbox,
+                current_datetime,
+                max_cloud_cover,
+            )
+            baseline = base_fut.result()
+            current = curr_fut.result()
 
         if baseline is None or current is None:
             missing = "baseline" if baseline is None else "current"

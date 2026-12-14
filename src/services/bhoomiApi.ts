@@ -128,6 +128,22 @@ export interface SentinelImageryMetadata extends RegionDetail {
 export interface RegionDetailPayload {
   readonly sector: ForestSectorFeature;
   readonly imagery?: SentinelImageryMetadata;
+  readonly statusNote?: string;
+}
+
+export interface GeocodeCandidate {
+  readonly displayName: string;
+  readonly lat: number;
+  readonly lon: number;
+  readonly type: string;
+  readonly boundingbox?: readonly [number, number, number, number];
+}
+
+export interface AnalyzeCoordinatesParams {
+  readonly lat: number;
+  readonly lon: number;
+  readonly radiusKm?: number;
+  readonly label?: string;
 }
 
 export function getApiBaseUrl(): string {
@@ -591,8 +607,12 @@ function normalizeRegionDetail(value: unknown): RegionDetailPayload | null {
     },
   };
 
+  const statusNote =
+    typeof value.status_note === "string" ? value.status_note : undefined;
+
   return {
     sector,
+    statusNote,
     imagery: {
       sceneId: `S2L2A_${value.id.replace(/-/g, "")}`,
       acquiredAt: detectedDate,
@@ -737,4 +757,265 @@ export async function fetchRegionById(
       timeoutMs: options?.timeoutMs ?? DEFAULT_REGION_TIMEOUT_MS,
     },
   );
+}
+
+function buildFallbackCustomRegion(
+  params: AnalyzeCoordinatesParams,
+  statusNote?: string,
+): RegionDetailPayload {
+  const radiusKm = Math.max(1, Math.min(12, params.radiusKm ?? 4));
+  const deltaLat = radiusKm / 111.32;
+  const cosLat = Math.max(Math.cos((params.lat * Math.PI) / 180), 0.05);
+  const deltaLon = radiusKm / (111.32 * cosLat);
+  const bbox: [number, number, number, number] = [
+    Math.max(-180, params.lon - deltaLon),
+    Math.max(-85, params.lat - deltaLat),
+    Math.min(180, params.lon + deltaLon),
+    Math.min(85, params.lat + deltaLat),
+  ];
+
+  const customId = `custom_${params.lat.toFixed(3)}_${params.lon.toFixed(3)}_${radiusKm.toFixed(1)}`;
+  const label =
+    params.label?.trim() ||
+    `Custom AOI (${formatCoordinatesLabel(params.lat, params.lon)})`;
+  const areaHa = Math.round((2 * radiusKm) ** 2 * 100);
+
+  const sector: ForestSectorFeature = {
+    type: "Feature",
+    geometry: {
+      type: "Polygon",
+      coordinates: [
+        [
+          [bbox[0], bbox[1]],
+          [bbox[2], bbox[1]],
+          [bbox[2], bbox[3]],
+          [bbox[0], bbox[3]],
+          [bbox[0], bbox[1]],
+        ],
+      ],
+    },
+    properties: {
+      id: customId,
+      name: label,
+      watershed: "On-Demand AOI",
+      coordinatesLabel: formatCoordinatesLabel(params.lat, params.lon),
+      center: [params.lat, params.lon],
+      areaHa,
+      beforeLabel: "2024 Baseline",
+      afterLabel: "2026 Current",
+      byTimeframe: {
+        "2024": {
+          status: "healthy",
+          estimatedLossHa: 12,
+          canopyCoverPct: 86.0,
+          ndviMean: 0.74,
+          ndviBaseline: 0.74,
+          ndviCurrent: 0.74,
+          ndviDelta: 0,
+          unetConfidence: 0.86,
+          primaryDriver: "2024 dry-season baseline pass",
+          recommendedIntervention:
+            "Connect FastAPI backend to load live Sentinel-2 imagery for this coordinate.",
+          detectedDate: "2024-08-15",
+        },
+        "2026": {
+          status: "warning",
+          estimatedLossHa: 84,
+          canopyCoverPct: 82.4,
+          ndviMean: 0.65,
+          ndviBaseline: 0.74,
+          ndviCurrent: 0.65,
+          ndviDelta: -0.09,
+          unetConfidence: 0.86,
+          primaryDriver:
+            statusNote ?? "Offline synthetic preview (connect FastAPI for live STAC)",
+          recommendedIntervention:
+            "Inspect Sentinel-2 imagery once backend connection is active.",
+          detectedDate: "2026-11-24",
+        },
+      },
+    },
+  };
+
+  return {
+    sector,
+    statusNote,
+    imagery: {
+      sceneId: `S2L2A_${customId}`,
+      acquiredAt: "2026-11-24",
+      cloudCoverPct: 4.2,
+      unetModelVersion: "bhoomi-unet-v2.4",
+      maskConfidencePct: 86.0,
+      unetConfidence: 0.86,
+      ndviBaseline: 0.74,
+      ndviCurrent: 0.65,
+      ndviDelta: -0.09,
+      beforeLabel: "2024 Baseline",
+      afterLabel: "2026 Current",
+    },
+  };
+}
+
+export async function analyzeRegion(
+  params: AnalyzeCoordinatesParams,
+  options?: ApiRequestOptions,
+): Promise<ApiResult<RegionDetailPayload>> {
+  if (options?.signal?.aborted) {
+    throw new DOMException("The request was aborted.", "AbortError");
+  }
+
+  const controller = new AbortController();
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_REGION_TIMEOUT_MS;
+  const onExternalAbort = () => controller.abort();
+  options?.signal?.addEventListener("abort", onExternalAbort, { once: true });
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(`${getApiBaseUrl()}/api/v1/analyze`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        lat: params.lat,
+        lon: params.lon,
+        radius_km: params.radiusKm ?? 4.0,
+        label: params.label ?? null,
+      }),
+      signal: controller.signal,
+    });
+
+    if (response.status === 422) {
+      let detail = "No cloud-free Sentinel-2 scenes found for this location";
+      try {
+        const errJson: unknown = await response.json();
+        if (isObjectRecord(errJson) && typeof errJson.detail === "string") {
+          detail = errJson.detail;
+        }
+      } catch {
+        // Use default message
+      }
+      return {
+        data: buildFallbackCustomRegion(params, detail),
+        source: "fallback",
+      };
+    }
+
+    if (!response.ok) {
+      return {
+        data: buildFallbackCustomRegion(params),
+        source: "fallback",
+      };
+    }
+
+    const json: unknown = await response.json();
+    const parsed = normalizeRegionDetail(json);
+    if (!parsed) {
+      return {
+        data: buildFallbackCustomRegion(params),
+        source: "fallback",
+      };
+    }
+
+    setWakeStatus("online");
+    return { data: parsed, source: "api" };
+  } catch (error) {
+    if (options?.signal?.aborted) {
+      throw error;
+    }
+    return {
+      data: buildFallbackCustomRegion(params),
+      source: "fallback",
+    };
+  } finally {
+    window.clearTimeout(timeoutId);
+    options?.signal?.removeEventListener("abort", onExternalAbort);
+  }
+}
+
+const COORDINATE_PAIR_RE =
+  /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/;
+
+export async function geocodePlace(
+  query: string,
+  options?: ApiRequestOptions,
+): Promise<GeocodeCandidate[]> {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return [];
+
+  const coordMatch = COORDINATE_PAIR_RE.exec(trimmed);
+  if (coordMatch) {
+    const lat = Number(coordMatch[1]);
+    const lon = Number(coordMatch[2]);
+    if (lat >= -85 && lat <= 85 && lon >= -180 && lon <= 180) {
+      return [
+        {
+          displayName: `Coordinates (${formatCoordinatesLabel(lat, lon)})`,
+          lat,
+          lon,
+          type: "coordinates",
+        },
+      ];
+    }
+  }
+
+  if (options?.signal?.aborted) {
+    throw new DOMException("The request was aborted.", "AbortError");
+  }
+
+  const controller = new AbortController();
+  const timeoutMs = options?.timeoutMs ?? 10_000;
+  const onExternalAbort = () => controller.abort();
+  options?.signal?.addEventListener("abort", onExternalAbort, { once: true });
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(
+      `${getApiBaseUrl()}/api/v1/geocode?q=${encodeURIComponent(trimmed)}`,
+      {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      },
+    );
+    if (!response.ok) return [];
+
+    const json: unknown = await response.json();
+    if (!isObjectRecord(json) || !Array.isArray(json.results)) {
+      return [];
+    }
+
+    const candidates: GeocodeCandidate[] = [];
+    for (const item of json.results) {
+      if (!isObjectRecord(item)) continue;
+      if (
+        typeof item.display_name !== "string" ||
+        typeof item.lat !== "number" ||
+        typeof item.lon !== "number"
+      ) {
+        continue;
+      }
+      const bb =
+        Array.isArray(item.boundingbox) && item.boundingbox.length === 4
+          ? (item.boundingbox as [number, number, number, number])
+          : undefined;
+      candidates.push({
+        displayName: item.display_name,
+        lat: item.lat,
+        lon: item.lon,
+        type: typeof item.type === "string" ? item.type : "place",
+        boundingbox: bb,
+      });
+    }
+    return candidates;
+  } catch (error) {
+    if (options?.signal?.aborted) {
+      throw error;
+    }
+    return [];
+  } finally {
+    window.clearTimeout(timeoutId);
+    options?.signal?.removeEventListener("abort", onExternalAbort);
+  }
 }

@@ -1,20 +1,45 @@
-import { memo, useCallback, useMemo } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from "react";
 import type { Feature, FeatureCollection, Geometry, Polygon } from "geojson";
-import L, { type Layer, type PolylineOptions } from "leaflet";
+import L, {
+  type LatLngBoundsExpression,
+  type Layer,
+  type Map as LeafletMap,
+  type PolylineOptions,
+} from "leaflet";
 import {
   GeoJSON,
   MapContainer,
   Marker,
+  Rectangle,
   TileLayer,
   Tooltip as LeafletTooltip,
   ZoomControl,
+  useMap,
+  useMapEvents,
 } from "react-leaflet";
-import { RiCalendarLine, RiStackLine } from "@remixicon/react";
+import {
+  RiCalendarLine,
+  RiCloseLine,
+  RiCompass3Line,
+  RiFocus3Line,
+  RiMapPinLine,
+  RiSearchLine,
+  RiStackLine,
+} from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control";
+import { geocodePlace, type GeocodeCandidate } from "@/services/bhoomiApi";
 import { cx } from "@/utils/cx";
 import { ensureLeafletIcons } from "./leafletSetup";
 import {
@@ -35,15 +60,28 @@ const STATUS_HEX: Record<SectorStatus, string> = {
   critical: "#ef4444",
 };
 
-const DARK_TERRAIN_TILE_URL =
-  "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
-const DARK_TERRAIN_ATTRIBUTION =
-  "&copy; OpenStreetMap contributors &copy; CARTO";
-
-const SATELLITE_TILE_URL =
+const ESRI_SATELLITE_URL =
   "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
-const SATELLITE_ATTRIBUTION =
+const ESRI_SATELLITE_LABELS_URL =
+  "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}";
+const ESRI_SATELLITE_ATTRIBUTION =
   "Imagery &copy; Esri, Maxar, Earthstar Geographics";
+
+const ESRI_DARK_BASE_URL =
+  "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}";
+const ESRI_DARK_LABELS_URL =
+  "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}";
+const ESRI_DARK_ATTRIBUTION =
+  "Tiles &copy; Esri, HERE, Garmin, OpenStreetMap contributors";
+
+const CUSTOM_BOX_STYLE: PolylineOptions = {
+  color: "#10b981",
+  weight: 2,
+  opacity: 0.95,
+  fillColor: "#f59e0b",
+  fillOpacity: 0.14,
+  dashArray: "6 5",
+};
 
 const sectorDatasetIds = new WeakMap<readonly ForestSectorFeature[], number>();
 let nextDatasetId = 1;
@@ -57,10 +95,56 @@ function getDatasetId(sectors: readonly ForestSectorFeature[]): number {
   return id;
 }
 
+function buildCustomSquareBounds(
+  lat: number,
+  lon: number,
+  radiusKm = 4.0,
+): LatLngBoundsExpression {
+  const deltaLat = radiusKm / 111.32;
+  const cosLat = Math.max(Math.cos((lat * Math.PI) / 180), 0.05);
+  const deltaLon = radiusKm / (111.32 * cosLat);
+  return [
+    [Math.max(-85, lat - deltaLat), Math.max(-180, lon - deltaLon)],
+    [Math.min(85, lat + deltaLat), Math.min(180, lon + deltaLon)],
+  ];
+}
+
+function MapEventsController({
+  mapRef,
+  clickToInspect,
+  onInspectCoordinates,
+}: {
+  mapRef: MutableRefObject<LeafletMap | null>;
+  clickToInspect: boolean;
+  onInspectCoordinates?: (lat: number, lon: number, label?: string) => void;
+}) {
+  const map = useMap();
+
+  useEffect(() => {
+    mapRef.current = map;
+    return () => {
+      if (mapRef.current === map) {
+        mapRef.current = null;
+      }
+    };
+  }, [map, mapRef]);
+
+  useMapEvents({
+    click: (event) => {
+      if (!clickToInspect || !onInspectCoordinates) return;
+      onInspectCoordinates(event.latlng.lat, event.latlng.lng);
+    },
+  });
+
+  return null;
+}
+
 export interface DeforestationMapProps {
   sectors: readonly ForestSectorFeature[];
   selectedSectorId: string | null;
   onSelectSector: (sectorId: string) => void;
+  onInspectCoordinates?: (lat: number, lon: number, label?: string) => void;
+  customTarget?: readonly [number, number] | null;
   timeframe: MapTimeframe;
   onTimeframeChange: (timeframe: MapTimeframe) => void;
   baseLayer: MapBaseLayer;
@@ -74,6 +158,8 @@ export const DeforestationMap = memo(function DeforestationMap({
   sectors,
   selectedSectorId,
   onSelectSector,
+  onInspectCoordinates,
+  customTarget = null,
   timeframe,
   onTimeframeChange,
   baseLayer,
@@ -82,7 +168,59 @@ export const DeforestationMap = memo(function DeforestationMap({
   onToggleAlertPolygons,
   className,
 }: DeforestationMapProps) {
+  const mapRef = useRef<LeafletMap | null>(null);
+  const skipNextSearchRef = useRef<boolean>(false);
+  const [clickToInspect, setClickToInspect] = useState<boolean>(true);
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [searchResults, setSearchResults] = useState<GeocodeCandidate[]>([]);
+  const [isSearching, setIsSearching] = useState<boolean>(false);
+  const [isDropdownOpen, setIsDropdownOpen] = useState<boolean>(false);
+
   const canvasRenderer = useMemo(() => L.canvas({ padding: 0.5 }), []);
+
+  useEffect(() => {
+    if (skipNextSearchRef.current) {
+      skipNextSearchRef.current = false;
+      return;
+    }
+
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2) {
+      setSearchResults([]);
+      setIsSearching(false);
+      setIsDropdownOpen(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setIsSearching(true);
+
+    const timerId = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const candidates = await geocodePlace(trimmed, {
+            signal: controller.signal,
+          });
+          if (controller.signal.aborted) return;
+          setSearchResults(candidates);
+          setIsDropdownOpen(candidates.length > 0);
+          setIsSearching(false);
+        } catch (error) {
+          if (error instanceof DOMException && error.name === "AbortError") {
+            return;
+          }
+          if (!controller.signal.aborted) {
+            setIsSearching(false);
+          }
+        }
+      })();
+    }, 400);
+
+    return () => {
+      window.clearTimeout(timerId);
+      controller.abort();
+    };
+  }, [searchQuery]);
 
   const visibleCollection: FeatureCollection<Polygon, ForestSectorProperties> =
     useMemo(() => {
@@ -105,6 +243,14 @@ export const DeforestationMap = memo(function DeforestationMap({
       sectors.find((feature) => feature.properties.id === selectedSectorId) ??
       null,
     [sectors, selectedSectorId],
+  );
+
+  const customBounds = useMemo(
+    () =>
+      customTarget
+        ? buildCustomSquareBounds(customTarget[0], customTarget[1], 4.0)
+        : null,
+    [customTarget],
   );
 
   const styleFeature = useCallback(
@@ -145,10 +291,37 @@ export const DeforestationMap = memo(function DeforestationMap({
       );
 
       layer.on({
-        click: () => onSelectSector(id),
+        click: (event) => {
+          L.DomEvent.stopPropagation(event);
+          onSelectSector(id);
+        },
       });
     },
     [onSelectSector, timeframe],
+  );
+
+  const handleSelectCandidate = useCallback(
+    (candidate: GeocodeCandidate) => {
+      skipNextSearchRef.current = true;
+      setIsDropdownOpen(false);
+      setSearchQuery(candidate.displayName.split(",")[0] ?? candidate.displayName);
+      mapRef.current?.flyTo([candidate.lat, candidate.lon], 12, {
+        duration: 1.1,
+      });
+      onInspectCoordinates?.(candidate.lat, candidate.lon, candidate.displayName);
+    },
+    [onInspectCoordinates],
+  );
+
+  const handleJumpToHotspot = useCallback(
+    (sectorId: string) => {
+      const match = sectors.find((feature) => feature.properties.id === sectorId);
+      if (!match) return;
+      const [lat, lon] = match.properties.center;
+      mapRef.current?.flyTo([lat, lon], 10, { duration: 1.0 });
+      onSelectSector(sectorId);
+    },
+    [onSelectSector, sectors],
   );
 
   const isSatellite = baseLayer === "true-color";
@@ -157,7 +330,7 @@ export const DeforestationMap = memo(function DeforestationMap({
     <div
       style={{ contain: "layout paint" }}
       className={cx(
-        "relative h-[440px] w-full overflow-hidden rounded-3xl border border-border-button-default bg-background-primary-default shadow-card lg:h-full lg:min-h-[720px]",
+        "relative h-[480px] w-full overflow-hidden rounded-3xl border border-border-button-default bg-background-primary-default shadow-card lg:h-full lg:min-h-[760px]",
         className,
       )}
     >
@@ -169,7 +342,134 @@ export const DeforestationMap = memo(function DeforestationMap({
         onDoubleClick={(event) => event.stopPropagation()}
         onWheel={(event) => event.stopPropagation()}
       >
-        <div className="bhoomi-map-overlay pointer-events-auto rounded-2xl p-2 shadow-sidebar">
+        <div className="bhoomi-map-overlay pointer-events-auto flex flex-col gap-2 rounded-2xl p-2 shadow-sidebar">
+          <div className="relative flex flex-wrap items-center gap-2">
+            {/* Place search / coordinates input */}
+            <div className="relative min-w-[210px] flex-1 sm:max-w-[260px]">
+              <div className="flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1.5 focus-within:ring-2 focus-within:ring-border-focus-ring">
+                <RiSearchLine
+                  className="size-3.5 shrink-0 text-foreground-icon-tertiary"
+                  aria-hidden
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onFocus={() => {
+                    if (searchResults.length > 0) setIsDropdownOpen(true);
+                  }}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      setIsDropdownOpen(false);
+                    } else if (event.key === "Enter" && searchResults[0]) {
+                      event.preventDefault();
+                      handleSelectCandidate(searchResults[0]);
+                    }
+                  }}
+                  placeholder="Search place or lat, lon..."
+                  aria-label="Search any place or coordinates"
+                  className="w-full min-w-0 bg-transparent text-caption-1-regular text-text-primary outline-none placeholder:text-text-placeholder"
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery("");
+                      setSearchResults([]);
+                      setIsDropdownOpen(false);
+                    }}
+                    aria-label="Clear search"
+                    className="rounded p-0.5 text-foreground-icon-tertiary hover:text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                  >
+                    <RiCloseLine className="size-3.5" aria-hidden />
+                  </button>
+                ) : null}
+              </div>
+
+              {isDropdownOpen && (searchResults.length > 0 || isSearching) ? (
+                <div
+                  role="listbox"
+                  aria-label="Geocoded place results"
+                  className="bhoomi-map-overlay absolute top-full start-0 z-[1100] mt-1.5 max-h-56 w-full min-w-[260px] overflow-y-auto rounded-xl p-1 shadow-dropdown"
+                >
+                  {isSearching ? (
+                    <div className="px-2.5 py-2 text-caption-1-regular text-text-tertiary">
+                      Searching global places...
+                    </div>
+                  ) : (
+                    searchResults.map((item) => (
+                      <button
+                        key={`${item.lat}-${item.lon}-${item.displayName}`}
+                        type="button"
+                        role="option"
+                        aria-selected={false}
+                        onClick={() => handleSelectCandidate(item)}
+                        className="flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-start text-caption-1-regular text-text-primary transition-colors hover:bg-background-primary-hover outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                      >
+                        <RiMapPinLine
+                          className="mt-0.5 size-3.5 shrink-0 text-canopy"
+                          aria-hidden
+                        />
+                        <span className="line-clamp-2 min-w-0">
+                          {item.displayName}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              ) : null}
+            </div>
+
+            {/* Quick-jump hotspots selector */}
+            <div className="flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-2 py-1.5">
+              <RiCompass3Line
+                className="size-3.5 shrink-0 text-canopy"
+                aria-hidden
+              />
+              <select
+                aria-label="Jump to seeded deforestation hotspot"
+                value={
+                  sectors.some((s) => s.properties.id === selectedSectorId)
+                    ? (selectedSectorId ?? "")
+                    : ""
+                }
+                onChange={(event) => {
+                  if (event.target.value) {
+                    handleJumpToHotspot(event.target.value);
+                  }
+                }}
+                className="max-w-[165px] cursor-pointer bg-transparent text-caption-1-medium text-text-primary outline-none"
+              >
+                <option value="" className="bg-background-primary-default">
+                  Jump to hotspot...
+                </option>
+                {sectors.map((sector) => (
+                  <option
+                    key={sector.properties.id}
+                    value={sector.properties.id}
+                    className="bg-background-primary-default text-text-primary"
+                  >
+                    {sector.properties.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <Button
+              variant="secondary"
+              size="small"
+              leadingIcon={RiFocus3Line}
+              aria-pressed={clickToInspect}
+              onClick={() => setClickToInspect((prev) => !prev)}
+              className={cx(
+                "gap-1.5",
+                clickToInspect && "border-canopy/60 text-canopy",
+              )}
+            >
+              <span>Click to Inspect</span>
+            </Button>
+          </div>
+
           <div className="relative flex flex-wrap items-center gap-2">
             <div className="flex max-w-full items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <RiStackLine
@@ -186,11 +486,11 @@ export const DeforestationMap = memo(function DeforestationMap({
                   }
                 }}
               >
-                <SegmentedControlItem id="ndvi">
-                  Dark Terrain (NDVI)
-                </SegmentedControlItem>
                 <SegmentedControlItem id="true-color">
-                  True Color Satellite
+                  Satellite
+                </SegmentedControlItem>
+                <SegmentedControlItem id="ndvi">
+                  Dark Map
                 </SegmentedControlItem>
               </SegmentedControl>
             </div>
@@ -264,7 +564,9 @@ export const DeforestationMap = memo(function DeforestationMap({
               />
               Deforestation Alert
             </span>
-            <span className="text-text-tertiary">· 2024 vs. 2026</span>
+            <span className="text-text-tertiary">
+              · {clickToInspect ? "Click anywhere (~8×8 km AOI)" : "2024 vs. 2026"}
+            </span>
           </div>
         </div>
       </div>
@@ -276,15 +578,33 @@ export const DeforestationMap = memo(function DeforestationMap({
           zoomControl={false}
           preferCanvas={true}
           scrollWheelZoom
-          className="size-full"
+          className={cx(
+            "size-full",
+            clickToInspect && "[&_.leaflet-grab]:cursor-crosshair",
+          )}
         >
+          <MapEventsController
+            mapRef={mapRef}
+            clickToInspect={clickToInspect}
+            onInspectCoordinates={onInspectCoordinates}
+          />
           <TileLayer
-            key={baseLayer}
-            url={isSatellite ? SATELLITE_TILE_URL : DARK_TERRAIN_TILE_URL}
+            key={`base-${baseLayer}`}
+            url={isSatellite ? ESRI_SATELLITE_URL : ESRI_DARK_BASE_URL}
             attribution={
-              isSatellite ? SATELLITE_ATTRIBUTION : DARK_TERRAIN_ATTRIBUTION
+              isSatellite ? ESRI_SATELLITE_ATTRIBUTION : ESRI_DARK_ATTRIBUTION
             }
-            subdomains={isSatellite ? "abc" : "abcd"}
+            updateWhenIdle={true}
+            updateWhenZooming={false}
+            keepBuffer={4}
+            detectRetina={false}
+          />
+          <TileLayer
+            key={`labels-${baseLayer}`}
+            url={
+              isSatellite ? ESRI_SATELLITE_LABELS_URL : ESRI_DARK_LABELS_URL
+            }
+            opacity={isSatellite ? 0.78 : 0.85}
             updateWhenIdle={true}
             updateWhenZooming={false}
             keepBuffer={4}
@@ -297,7 +617,14 @@ export const DeforestationMap = memo(function DeforestationMap({
             style={styleFeature}
             onEachFeature={handleEachFeature}
           />
-          {selectedSector ? (
+          {customBounds ? (
+            <Rectangle bounds={customBounds} pathOptions={CUSTOM_BOX_STYLE}>
+              <LeafletTooltip direction="top">
+                On-demand AOI (~8 km × 8 km)
+              </LeafletTooltip>
+            </Rectangle>
+          ) : null}
+          {selectedSector && !customTarget ? (
             <Marker
               position={[
                 selectedSector.properties.center[0],

@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import math
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -16,7 +18,7 @@ import numpy as np
 from cachetools import TTLCache
 
 from app.data.regions import MONITORED_REGIONS, MonitoredRegionSeed, get_region_seed
-from app.schemas.bhoomi import (
+from app.schemas import (
     AlertFeatureProperties,
     AlertGeoJSONCollection,
     AlertGeoJSONFeature,
@@ -42,6 +44,17 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_REGION_CACHE_TTL_SECONDS = 6 * 3600  # 6 hours
 DEFAULT_CHIP_CACHE_DIR = Path("/tmp/bhoomi_cache")
+CUSTOM_CHIP_WIDTH = 768
+CUSTOM_CHIP_HEIGHT = 480
+
+_SAFE_REGION_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_CUSTOM_REGION_ID_RE = re.compile(
+    r"^custom_(-?\d+(?:\.\d+)?)_(-?\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)$"
+)
+
+
+class NoCloudFreeSceneError(LookupError):
+    """Raised when Earth Search returns zero low-cloud Sentinel-2 scenes."""
 
 ImageryKind = Literal["before", "after", "mask"]
 
@@ -77,6 +90,42 @@ class CachedRegionTelemetry:
     detected_date: str
     source: Literal["seed", "stac", "fallback"]
     updated_at: datetime
+    status_note: str | None = None
+
+
+def compute_bbox_from_radius(
+    lat: float,
+    lon: float,
+    radius_km: float,
+) -> tuple[float, float, float, float]:
+    """Compute a WGS84 `(min_lon, min_lat, max_lon, max_lat)` box centered at `(lat, lon)`."""
+    clamped_radius = max(1.0, min(12.0, float(radius_km)))
+    delta_lat = clamped_radius / 111.32
+    cos_lat = max(math.cos(math.radians(lat)), 0.05)
+    delta_lon = clamped_radius / (111.32 * cos_lat)
+    min_lon = max(-180.0, round(lon - delta_lon, 6))
+    min_lat = max(-85.0, round(lat - delta_lat, 6))
+    max_lon = min(180.0, round(lon + delta_lon, 6))
+    max_lat = min(85.0, round(lat + delta_lat, 6))
+    return (min_lon, min_lat, max_lon, max_lat)
+
+
+def build_custom_region_id(lat: float, lon: float, radius_km: float) -> str:
+    """Build deterministic URL-safe cache ID `custom_{lat}_{lon}_{radius}`."""
+    clamped_radius = max(1.0, min(12.0, float(radius_km)))
+    return f"custom_{round(lat, 3):.3f}_{round(lon, 3):.3f}_{round(clamped_radius, 1):.1f}"
+
+
+def _parse_custom_region_id(region_id: str) -> tuple[float, float, float] | None:
+    match = _CUSTOM_REGION_ID_RE.match(region_id)
+    if not match:
+        return None
+    lat = float(match.group(1))
+    lon = float(match.group(2))
+    radius_km = max(1.0, min(12.0, float(match.group(3))))
+    if not (-85.0 <= lat <= 85.0 and -180.0 <= lon <= 180.0):
+        return None
+    return lat, lon, radius_km
 
 
 def _derive_severity(ndvi_delta: float) -> SeverityLevel:
@@ -306,9 +355,21 @@ class RegionCacheService:
         region_id: str,
     ) -> CachedRegionTelemetry | None:
         """Return cached telemetry in <30ms on hit, or compute/store on miss."""
+        if not _SAFE_REGION_ID_RE.match(region_id):
+            return None
+
         seed = get_region_seed(region_id)
         if seed is None:
-            return None
+            with self._cache_lock:
+                cached_custom = self._telemetry_cache.get(region_id)
+            if cached_custom is not None and self._all_chips_exist(region_id):
+                return cached_custom
+
+            parsed = _parse_custom_region_id(region_id)
+            if parsed is None:
+                return None
+            lat, lon, radius_km = parsed
+            return await self.aanalyze_coordinates(lat, lon, radius_km=radius_km)
 
         with self._cache_lock:
             cached = self._telemetry_cache.get(region_id)
@@ -321,11 +382,210 @@ class RegionCacheService:
             force_refresh=False,
         )
 
+    def _analyze_coordinates_sync(
+        self,
+        lat: float,
+        lon: float,
+        radius_km: float,
+        label: str | None = None,
+        *,
+        force_refresh: bool = False,
+    ) -> CachedRegionTelemetry:
+        clamped_radius = max(1.0, min(12.0, float(radius_km)))
+        custom_id = build_custom_region_id(lat, lon, clamped_radius)
+        region_lock = self._get_region_lock(custom_id)
+
+        with region_lock:
+            if not force_refresh:
+                with self._cache_lock:
+                    cached = self._telemetry_cache.get(custom_id)
+                if cached is not None and self._all_chips_exist(custom_id):
+                    if label and label.strip() and cached.name != label.strip():
+                        updated = CachedRegionTelemetry(
+                            **{
+                                field: getattr(cached, field)
+                                for field in cached.__dataclass_fields__
+                                if field != "name"
+                            },
+                            name=label.strip(),
+                        )
+                        with self._cache_lock:
+                            self._telemetry_cache[custom_id] = updated
+                        return updated
+                    return cached
+
+            bbox = compute_bbox_from_radius(lat, lon, clamped_radius)
+            stac_result = self._stac_service.get_comparison_for_bbox(
+                bbox,
+                target_shape=(CUSTOM_CHIP_HEIGHT, CUSTOM_CHIP_WIDTH),
+                max_width=CUSTOM_CHIP_WIDTH,
+                max_height=CUSTOM_CHIP_HEIGHT,
+                bypass_cache=force_refresh,
+            )
+
+            if stac_result.source == "fallback" and "No low-cloud" in (
+                stac_result.warning or ""
+            ):
+                raise NoCloudFreeSceneError(
+                    "No cloud-free Sentinel-2 scenes found for this location"
+                )
+
+            unet_result = self._unet_engine.predict(
+                stac_result.ndvi_baseline_array,
+                stac_result.ndvi_current_array,
+                mask_size=(CUSTOM_CHIP_WIDTH, CUSTOM_CHIP_HEIGHT),
+            )
+
+            _atomic_write_bytes(
+                self.imagery_path(custom_id, "before"), stac_result.before_webp
+            )
+            _atomic_write_bytes(
+                self.imagery_path(custom_id, "after"), stac_result.after_webp
+            )
+            _atomic_write_bytes(
+                self.imagery_path(custom_id, "mask"), unet_result.mask_png
+            )
+
+            bbox_area_ha = round((2.0 * clamped_radius) ** 2 * 100.0, 1)
+            ndvi_delta = stac_result.ndvi_delta
+            severity = _derive_severity(ndvi_delta)
+            estimated_loss = round(max(unet_result.loss_fraction * bbox_area_ha, 0.0), 1)
+            if severity == "healthy":
+                area_loss_ha = round(min(estimated_loss, bbox_area_ha * 0.015), 1)
+            else:
+                area_loss_ha = estimated_loss
+
+            lat_dir = "N" if lat >= 0 else "S"
+            lon_dir = "E" if lon >= 0 else "W"
+            display_name = (
+                label.strip()
+                if label and label.strip()
+                else f"Custom AOI ({abs(lat):.3f}° {lat_dir}, {abs(lon):.3f}° {lon_dir})"
+            )
+
+            min_lon, min_lat, max_lon, max_lat = bbox
+            polygon = [
+                [
+                    (min_lon, min_lat),
+                    (max_lon, min_lat),
+                    (max_lon, max_lat),
+                    (min_lon, max_lat),
+                    (min_lon, min_lat),
+                ]
+            ]
+
+            status_note = (
+                "No cloud-free Sentinel-2 scenes found for this location"
+                if stac_result.source == "fallback"
+                else None
+            )
+
+            if severity == "critical":
+                driver = "Significant canopy NDVI loss detected across Sentinel-2 pass"
+                intervention = (
+                    "Dispatch ground verification to inspect U-Net loss perimeter "
+                    "and initiate community boundary protection."
+                )
+            elif severity == "warning":
+                driver = "Moderate vegetation stress & partial canopy thinning"
+                intervention = (
+                    "Monitor multi-date Sentinel-2 passes and assess edge disturbance "
+                    "drivers around the target radius."
+                )
+            else:
+                driver = "Stable or recovering vegetation canopy across window"
+                intervention = (
+                    "Maintain routine Sentinel-2 tracking and support native corridor "
+                    "stewardship."
+                )
+
+            canopy_cover_pct = round(
+                max(0.0, min(100.0, 100.0 * (1.0 - area_loss_ha / max(bbox_area_ha, 1.0)))),
+                1,
+            )
+            detected_date = (
+                stac_result.current_scene.acquired_at
+                if stac_result.current_scene
+                else datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            )
+
+            telemetry = CachedRegionTelemetry(
+                id=custom_id,
+                name=display_name,
+                watershed="On-Demand AOI",
+                coordinates=(round(lat, 5), round(lon, 5)),
+                bbox=bbox,
+                polygon=polygon,
+                area_ha=bbox_area_ha,
+                canopy_cover_pct=canopy_cover_pct,
+                area_loss_ha=area_loss_ha,
+                primary_driver=driver,
+                recommended_intervention=intervention,
+                before_label=stac_result.before_label,
+                after_label=stac_result.after_label,
+                unet_confidence=unet_result.unet_confidence,
+                ndvi_baseline=stac_result.ndvi_baseline,
+                ndvi_current=stac_result.ndvi_current,
+                ndvi_delta=ndvi_delta,
+                severity=severity,
+                detected_date=detected_date,
+                source="stac" if stac_result.source == "stac" else "fallback",
+                updated_at=datetime.now(timezone.utc),
+                status_note=status_note,
+            )
+
+            with self._cache_lock:
+                self._telemetry_cache[custom_id] = telemetry
+
+            return telemetry
+
+    async def aanalyze_coordinates(
+        self,
+        lat: float,
+        lon: float,
+        radius_km: float = 4.0,
+        label: str | None = None,
+        *,
+        force_refresh: bool = False,
+    ) -> CachedRegionTelemetry:
+        """Analyze any `(lat, lon, radius_km)` AOI with Sentinel-2 STAC + U-Net."""
+        custom_id = build_custom_region_id(lat, lon, radius_km)
+        if not force_refresh:
+            with self._cache_lock:
+                cached = self._telemetry_cache.get(custom_id)
+            if cached is not None and self._all_chips_exist(custom_id):
+                if not label or not label.strip() or cached.name == label.strip():
+                    return cached
+
+        return await asyncio.to_thread(
+            self._analyze_coordinates_sync,
+            lat,
+            lon,
+            radius_km,
+            label,
+            force_refresh=force_refresh,
+        )
+
     async def arefresh_region(self, region_id: str) -> CachedRegionTelemetry | None:
         """Bust telemetry + chip cache for `region_id` and force fresh STAC/U-Net run."""
+        if not _SAFE_REGION_ID_RE.match(region_id):
+            return None
+
         seed = get_region_seed(region_id)
         if seed is None:
-            return None
+            parsed = _parse_custom_region_id(region_id)
+            if parsed is None:
+                return None
+            with self._cache_lock:
+                self._telemetry_cache.pop(region_id, None)
+            for kind in ("before", "after", "mask"):
+                path = self.imagery_path(region_id, kind)
+                if path.is_file():
+                    path.unlink(missing_ok=True)
+            lat, lon, radius_km = parsed
+            return await self.aanalyze_coordinates(
+                lat, lon, radius_km=radius_km, force_refresh=True
+            )
 
         with self._cache_lock:
             self._telemetry_cache.pop(region_id, None)
@@ -346,16 +606,19 @@ class RegionCacheService:
         region_id: str,
         kind: ImageryKind,
     ) -> tuple[Path, str] | None:
-        """Return `(chip_path, media_type)` for `kind`, computing chips if absent."""
-        seed = get_region_seed(region_id)
-        if seed is None:
+        """Return `(chip_path, media_type)` for seeded or `custom_*` IDs."""
+        if not _SAFE_REGION_ID_RE.match(region_id):
             return None
 
         path = self.imagery_path(region_id, kind)
         _, media_type = _IMAGERY_FILE_META[kind]
 
-        if not path.is_file():
-            await self.aget_region_telemetry(region_id)
+        if path.is_file():
+            return path, media_type
+
+        telemetry = await self.aget_region_telemetry(region_id)
+        if telemetry is None or not path.is_file():
+            return None
 
         return path, media_type
 
@@ -392,6 +655,7 @@ class RegionCacheService:
             ndvi_current=telemetry.ndvi_current,
             ndvi_delta=telemetry.ndvi_delta,
             severity=telemetry.severity,
+            status_note=telemetry.status_note,
         )
 
     def get_overview_metrics(self) -> OverviewMetrics:

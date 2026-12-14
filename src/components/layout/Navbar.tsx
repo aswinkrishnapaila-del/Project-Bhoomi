@@ -51,7 +51,7 @@ export function Navbar({
   return (
     <div
       className={cx(
-        "pointer-events-none sticky top-4 z-40 mx-auto w-full max-w-6xl px-4 sm:px-6",
+        "pointer-events-none sticky top-4 z-40 mx-auto w-full max-w-7xl px-4 sm:px-6",
         className,
       )}
     >

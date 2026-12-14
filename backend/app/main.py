@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.routes import router as api_v1_router
 from app.core.config import settings
-from app.schemas.bhoomi import HealthResponse
+from app.schemas import HealthResponse
 from app.services.cache import get_region_cache_service
 
 

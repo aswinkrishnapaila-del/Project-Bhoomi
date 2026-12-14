@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   RiAlertLine,
+  RiCloseLine,
+  RiFullscreenLine,
   RiMapPinLine,
   RiRadarLine,
   RiSeedlingLine,
   RiShieldCheckLine,
 } from "@remixicon/react";
 import { Chip, type ChipColor } from "@/components/base/badges/chip";
+import { Button } from "@/components/base/buttons/button";
 import { Divider } from "@/components/base/divider/divider";
 import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { Switch } from "@/components/base/switch/switch";
@@ -330,6 +333,7 @@ function InspectorSkeleton() {
 export interface RegionInspectorProps {
   sector: ForestSectorFeature | null;
   imagery?: SentinelImageryMetadata;
+  statusNote?: string;
   timeframe: MapTimeframe;
   isLoading: boolean;
   className?: string;
@@ -338,6 +342,7 @@ export interface RegionInspectorProps {
 export function RegionInspector({
   sector,
   imagery,
+  statusNote,
   timeframe,
   isLoading,
   className,
@@ -347,16 +352,20 @@ export function RegionInspector({
 
   const [showUnetMask, setShowUnetMask] = useState<boolean>(true);
   const [maskOpacity, setMaskOpacity] = useState<number>(65);
+  const [isTheaterOpen, setIsTheaterOpen] = useState<boolean>(false);
 
   const compareWrapRef = useRef<HTMLDivElement>(null);
-  const [compareWidth, setCompareWidth] = useState<number>(320);
+  const [compareWidth, setCompareWidth] = useState<number>(420);
+
+  const modalWrapRef = useRef<HTMLDivElement>(null);
+  const [modalCompareWidth, setModalCompareWidth] = useState<number>(860);
 
   useEffect(() => {
     const node = compareWrapRef.current;
     if (!node) return;
 
     const updateWidth = (measured: number) => {
-      const next = Math.max(200, Math.round(measured));
+      const next = Math.max(240, Math.round(measured));
       setCompareWidth((prev) => (prev === next ? prev : next));
     };
 
@@ -375,7 +384,47 @@ export function RegionInspector({
     };
   }, [sector?.properties.id]);
 
-  const compareHeight = Math.round(compareWidth * 0.625);
+  useEffect(() => {
+    if (!isTheaterOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsTheaterOpen(false);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isTheaterOpen]);
+
+  useEffect(() => {
+    if (!isTheaterOpen) return;
+    const node = modalWrapRef.current;
+    if (!node) return;
+
+    const updateWidth = (measured: number) => {
+      const next = Math.min(900, Math.max(260, Math.round(measured)));
+      setModalCompareWidth((prev) => (prev === next ? prev : next));
+    };
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      if (entry.contentRect.width > 0) {
+        updateWidth(entry.contentRect.width);
+      }
+    });
+
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+    };
+  }, [isTheaterOpen]);
+
+  const compareHeight = Math.round(compareWidth * 0.72);
+  const modalCompareHeight = Math.min(560, Math.round(modalCompareWidth * 0.625));
   const beforeLabel =
     sector?.properties.beforeLabel ?? imagery?.beforeLabel ?? "2024 Baseline";
   const afterLabel =
@@ -514,19 +563,45 @@ export function RegionInspector({
               </Chip>
             </div>
 
-            <div
-              ref={compareWrapRef}
-              dir="ltr"
-              className="w-full overflow-hidden rounded-[14px] border border-separator-border"
-            >
-              <ImageCompare
-                w={compareWidth}
-                h={compareHeight}
-                corner={14}
-                tags={[beforeLabel, afterLabel]}
-                before={beforeNode}
-                after={afterNode}
-              />
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-caption-1-medium text-text-tertiary">
+                  Sentinel-2 Before / After Comparison
+                </span>
+                <Button
+                  variant="secondary"
+                  size="small"
+                  leadingIcon={RiFullscreenLine}
+                  onClick={() => setIsTheaterOpen(true)}
+                  aria-label="Expand View"
+                >
+                  Expand View
+                </Button>
+              </div>
+
+              {statusNote ? (
+                <div
+                  role="status"
+                  className="rounded-xl border border-alert-warning/40 bg-alert-warning-subtle px-3 py-2 text-caption-1-medium text-alert-warning"
+                >
+                  {statusNote}
+                </div>
+              ) : null}
+
+              <div
+                ref={compareWrapRef}
+                dir="ltr"
+                className="w-full overflow-hidden rounded-[14px] border border-separator-border"
+              >
+                <ImageCompare
+                  w={compareWidth}
+                  h={compareHeight}
+                  corner={14}
+                  tags={[beforeLabel, afterLabel]}
+                  before={beforeNode}
+                  after={afterNode}
+                />
+              </div>
             </div>
 
             {/* U-Net Mask Toggle & Opacity Control Bar */}
@@ -736,6 +811,142 @@ export function RegionInspector({
           </p>
         )}
       </BhoomiGlassCard>
+
+      {isTheaterOpen && sector && snapshot && badge ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${sector.properties.name} expanded satellite comparison`}
+          onClick={() => setIsTheaterOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        >
+          <div
+            onClick={(event) => event.stopPropagation()}
+            className="flex max-h-[92vh] w-[92vw] max-w-[960px] flex-col gap-3.5 overflow-y-auto rounded-3xl border border-mineral-border bg-background-primary-default p-4 shadow-card sm:p-5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <h3 className="truncate text-title-3-semibold text-text-primary">
+                  {sector.properties.name}
+                </h3>
+                <p className="text-caption-1-regular text-text-tertiary">
+                  {sector.properties.id} · {sector.properties.coordinatesLabel} ·{" "}
+                  {beforeLabel} vs. {afterLabel}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Chip variant="caption" color={badge.color}>
+                  {badge.label}
+                </Chip>
+                <Button
+                  variant="secondary"
+                  size="small"
+                  leadingIcon={RiCloseLine}
+                  onClick={() => setIsTheaterOpen(false)}
+                  aria-label="Close expanded view"
+                >
+                  Close
+                </Button>
+              </div>
+            </div>
+
+            <div
+              ref={modalWrapRef}
+              dir="ltr"
+              className="mx-auto w-full max-w-[900px] overflow-hidden rounded-[14px] border border-separator-border"
+            >
+              <ImageCompare
+                w={modalCompareWidth}
+                h={modalCompareHeight}
+                corner={14}
+                tags={[beforeLabel, afterLabel]}
+                before={beforeNode}
+                after={afterNode}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="bhoomi-unet-accent flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-separator-border bg-background-secondary-default px-3.5 py-2.5">
+                <div className="flex items-center gap-2">
+                  <Switch
+                    size="sm"
+                    isSelected={showUnetMask}
+                    onChange={setShowUnetMask}
+                    className="[&>span:last-child]:text-caption-1-semibold"
+                  >
+                    U-Net Mask
+                  </Switch>
+                  <Chip
+                    variant="caption"
+                    color={showUnetMask ? "rose" : "soft"}
+                  >
+                    {Math.round(unetConfidence * 100)}% conf.
+                  </Chip>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="range"
+                    min={10}
+                    max={100}
+                    step={5}
+                    value={maskOpacity}
+                    disabled={!showUnetMask}
+                    onChange={(event) =>
+                      setMaskOpacity(Number(event.target.value))
+                    }
+                    aria-label="Modal U-Net mask opacity"
+                    className={cx(
+                      "h-1.5 w-24 cursor-pointer accent-alert-critical outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+                      !showUnetMask && "cursor-not-allowed opacity-40",
+                    )}
+                  />
+                  <span
+                    className={cx(
+                      "w-9 text-end text-caption-1-medium tabular-nums",
+                      showUnetMask ? "text-text-primary" : "text-text-tertiary",
+                    )}
+                  >
+                    {maskOpacity}%
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 rounded-xl border border-mineral-border bg-background-secondary-default p-2.5 tabular-nums">
+                <div className="flex flex-col gap-0.5 rounded-lg border border-separator-border bg-background-primary-default px-2.5 py-1.5">
+                  <span className="text-caption-2-medium text-text-tertiary">
+                    Baseline
+                  </span>
+                  <span className="text-body-medium text-text-primary">
+                    {ndviBaseline.toFixed(2)}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-0.5 rounded-lg border border-separator-border bg-background-primary-default px-2.5 py-1.5">
+                  <span className="text-caption-2-medium text-text-tertiary">
+                    Current
+                  </span>
+                  <span className="text-body-medium text-text-primary">
+                    {ndviCurrent.toFixed(2)}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-0.5 rounded-lg border border-separator-border bg-background-primary-default px-2.5 py-1.5">
+                  <span className="text-caption-2-medium text-text-tertiary">
+                    Delta (Δ)
+                  </span>
+                  <span
+                    className={cx(
+                      "text-body-semibold",
+                      ndviSeverity.textClass,
+                    )}
+                  >
+                    {formatSignedNdvi(ndviDelta)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </aside>
   );
 }

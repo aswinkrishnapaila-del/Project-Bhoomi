@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.schemas.bhoomi import SeverityLevel
+from app.schemas import SeverityLevel
 
 
 @dataclass(frozen=True, slots=True)

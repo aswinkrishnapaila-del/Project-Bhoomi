@@ -2,26 +2,35 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 
-from app.schemas.bhoomi import (
+from app.schemas import (
     AlertGeoJSONCollection,
+    AnalyzeCoordinatesRequest,
+    GeocodeResponse,
     OverviewMetrics,
     RegionDetail,
 )
 from app.services.cache import (
     DEFAULT_REGION_CACHE_TTL_SECONDS,
     ImageryKind,
+    NoCloudFreeSceneError,
     RegionCacheService,
     get_region_cache_service,
 )
+from app.services.geocode import GeocodeService, get_geocode_service
 
 router = APIRouter(tags=["telemetry"])
 
 
 def _get_cache_service() -> RegionCacheService:
     return get_region_cache_service()
+
+
+def _get_geocode_service() -> GeocodeService:
+    return get_geocode_service()
 
 
 def _resolve_base_url(request: Request) -> str:
@@ -80,6 +89,53 @@ async def get_region_detail(
     return cache.build_region_detail(telemetry, base_url=_resolve_base_url(request))
 
 
+@router.post(
+    "/analyze",
+    response_model=RegionDetail,
+    summary="Run on-demand Sentinel-2 + U-Net analysis for any coordinates on Earth",
+)
+async def analyze_coordinates(
+    payload: AnalyzeCoordinatesRequest,
+    request: Request,
+    cache: RegionCacheService = Depends(_get_cache_service),
+) -> RegionDetail:
+    """Compute 768x480 Sentinel-2 chips, NDVI delta, and U-Net mask for `(lat, lon)`."""
+    try:
+        telemetry = await cache.aanalyze_coordinates(
+            payload.lat,
+            payload.lon,
+            radius_km=payload.radius_km,
+            label=payload.label,
+        )
+    except NoCloudFreeSceneError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    return cache.build_region_detail(telemetry, base_url=_resolve_base_url(request))
+
+
+@router.get(
+    "/geocode",
+    response_model=GeocodeResponse,
+    summary="Search places via cached OpenStreetMap Nominatim proxy",
+)
+async def geocode_place(
+    request: Request,
+    q: str = Query(..., min_length=2, max_length=120, description="Place search query"),
+    geocoder: GeocodeService = Depends(_get_geocode_service),
+) -> GeocodeResponse:
+    """Proxy place search queries to Nominatim with User-Agent and 1-hour TTL cache."""
+    http_client = getattr(request.app.state, "http_client", None)
+    try:
+        return await geocoder.search(q, http_client=http_client)
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Upstream Nominatim geocoding request failed: {exc}",
+        ) from exc
+
+
 @router.get(
     "/regions/{region_id}/imagery/{kind}",
     summary="Stream Sentinel-2 WebP imagery chip or U-Net RGBA mask",
@@ -134,3 +190,50 @@ async def refresh_region_detail(
             detail=f"Monitored forest region {region_id!r} was not found.",
         )
     return cache.build_region_detail(telemetry, base_url=_resolve_base_url(request))
+
+
+@router.post(
+    "/analyze",
+    response_model=RegionDetail,
+    summary="Run on-demand Sentinel-2 + U-Net analysis for any coordinates on Earth",
+)
+async def analyze_coordinates(
+    payload: AnalyzeCoordinatesRequest,
+    request: Request,
+    cache: RegionCacheService = Depends(_get_cache_service),
+) -> RegionDetail:
+    """Compute 768x480 Sentinel-2 chips, NDVI delta, and U-Net mask for `(lat, lon)`."""
+    try:
+        telemetry = await cache.aanalyze_coordinates(
+            payload.lat,
+            payload.lon,
+            radius_km=payload.radius_km,
+            label=payload.label,
+        )
+    except NoCloudFreeSceneError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    return cache.build_region_detail(telemetry, base_url=_resolve_base_url(request))
+
+
+@router.get(
+    "/geocode",
+    response_model=GeocodeResponse,
+    summary="Search places via cached OpenStreetMap Nominatim proxy",
+)
+async def geocode_place(
+    request: Request,
+    q: str = Query(..., min_length=2, max_length=120, description="Place search query"),
+    geocoder: GeocodeService = Depends(_get_geocode_service),
+) -> GeocodeResponse:
+    """Proxy place search queries to Nominatim with User-Agent and 1-hour TTL cache."""
+    http_client = getattr(request.app.state, "http_client", None)
+    try:
+        return await geocoder.search(q, http_client=http_client)
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Upstream Nominatim geocoding request failed: {exc}",
+        ) from exc
