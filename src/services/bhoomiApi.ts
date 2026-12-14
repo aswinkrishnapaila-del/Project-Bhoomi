@@ -12,10 +12,11 @@ import {
 } from "@/data/overviewMetrics";
 
 const DEFAULT_API_BASE_URL = "http://localhost:8000";
-const DEFAULT_REQUEST_TIMEOUT_MS = 65_000;
-const DEFAULT_REGION_TIMEOUT_MS = 65_000;
-const DEFAULT_WAKE_TIMEOUT_MS = 65_000;
-const SLOW_WAKE_THRESHOLD_MS = 1_500;
+const DEFAULT_REQUEST_TIMEOUT_MS = 6_000;
+const DEFAULT_REGION_TIMEOUT_MS = 60_000;
+const DEFAULT_WAKE_RETRY_INTERVAL_MS = 4_000;
+const DEFAULT_WAKE_MAX_DURATION_MS = 75_000;
+const DEFAULT_WAKE_ATTEMPT_TIMEOUT_MS = 8_000;
 
 export type ApiDataSource = "api" | "fallback";
 export type BackendWakeStatus = "idle" | "waking" | "online" | "offline";
@@ -46,9 +47,27 @@ export function subscribeBackendWakeStatus(
   };
 }
 
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const onAbort = () => {
+      window.clearTimeout(timerId);
+      resolve();
+    };
+    const timerId = window.setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 /**
- * Ping `/health` on page load with a 65s cold-start timeout so sleeping hosts
- * (e.g. Render Free tier) warm cleanly without dropping straight to mock data.
+ * Non-blocking background `/health` ping retrying every 4s up to 75s so
+ * Render Free cold starts wake cleanly without blocking initial UI render.
  */
 export function wakeBackend(): Promise<BackendWakeStatus> {
   if (currentWakeStatus === "online") {
@@ -58,36 +77,44 @@ export function wakeBackend(): Promise<BackendWakeStatus> {
     return inFlightWakePromise;
   }
 
-  const controller = new AbortController();
-  const timeoutId = window.setTimeout(
-    () => controller.abort(),
-    DEFAULT_WAKE_TIMEOUT_MS,
-  );
-  const slowTimerId = window.setTimeout(() => {
-    if (currentWakeStatus === "idle") {
-      setWakeStatus("waking");
-    }
-  }, SLOW_WAKE_THRESHOLD_MS);
+  setWakeStatus("waking");
+  const deadline = Date.now() + DEFAULT_WAKE_MAX_DURATION_MS;
 
   inFlightWakePromise = (async (): Promise<BackendWakeStatus> => {
     try {
-      const response = await fetch(`${getApiBaseUrl()}/health`, {
-        method: "GET",
-        headers: { Accept: "application/json" },
-        signal: controller.signal,
-      });
-      if (response.ok) {
-        setWakeStatus("online");
-        return "online";
+      while (Date.now() < deadline) {
+        const attemptController = new AbortController();
+        const attemptTimeout = window.setTimeout(
+          () => attemptController.abort(),
+          DEFAULT_WAKE_ATTEMPT_TIMEOUT_MS,
+        );
+
+        try {
+          const response = await fetch(`${getApiBaseUrl()}/health`, {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            signal: attemptController.signal,
+          });
+          if (response.ok) {
+            setWakeStatus("online");
+            return "online";
+          }
+        } catch {
+          // Retry until 75s deadline expires
+        } finally {
+          window.clearTimeout(attemptTimeout);
+        }
+
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        await sleepWithAbort(
+          Math.min(DEFAULT_WAKE_RETRY_INTERVAL_MS, remaining),
+        );
       }
-      setWakeStatus("offline");
-      return "offline";
-    } catch {
+
       setWakeStatus("offline");
       return "offline";
     } finally {
-      window.clearTimeout(timeoutId);
-      window.clearTimeout(slowTimerId);
       inFlightWakePromise = null;
     }
   })();
@@ -649,11 +676,6 @@ async function fetchJsonWithFallback<T>(
   options?.signal?.addEventListener("abort", onExternalAbort, { once: true });
 
   const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
-  const slowTimerId = window.setTimeout(() => {
-    if (currentWakeStatus === "idle") {
-      setWakeStatus("waking");
-    }
-  }, SLOW_WAKE_THRESHOLD_MS);
 
   try {
     const url = `${getApiBaseUrl()}${path}`;
@@ -679,13 +701,9 @@ async function fetchJsonWithFallback<T>(
     if (options?.signal?.aborted) {
       throw error;
     }
-    if (currentWakeStatus !== "online") {
-      setWakeStatus("offline");
-    }
     return { data: fallback(), source: "fallback" };
   } finally {
     window.clearTimeout(timeoutId);
-    window.clearTimeout(slowTimerId);
     options?.signal?.removeEventListener("abort", onExternalAbort);
   }
 }

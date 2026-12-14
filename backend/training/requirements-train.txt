@@ -1,0 +1,11 @@
+torch>=2.2
+torchvision>=0.17
+segmentation-models-pytorch>=0.3.3
+albumentations>=1.4
+onnx>=1.16
+onnxruntime>=1.18
+pystac-client
+rasterio
+numpy
+pillow
+tqdm

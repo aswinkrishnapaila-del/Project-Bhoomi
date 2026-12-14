@@ -1,6 +1,7 @@
 import type { MouseEvent } from "react";
 import { RiLeafLine, RiRefreshLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
+import type { BackendWakeStatus } from "@/services/bhoomiApi";
 import { cx } from "@/utils/cx";
 
 export type BhoomiNavSection =
@@ -24,11 +25,38 @@ const NAV_ITEMS: readonly NavItem[] = [
   { id: "open-data", label: "Open Data", href: "#open-data" },
 ];
 
+const STATUS_PILL_META: Record<
+  BackendWakeStatus,
+  { readonly label: string; readonly dotClass: string; readonly pillClass: string }
+> = {
+  idle: {
+    label: "Waking satellite engine…",
+    dotClass: "bg-alert-warning animate-pulse",
+    pillClass: "border-alert-warning/30 bg-alert-warning-subtle text-alert-warning",
+  },
+  waking: {
+    label: "Waking satellite engine…",
+    dotClass: "bg-alert-warning animate-pulse",
+    pillClass: "border-alert-warning/30 bg-alert-warning-subtle text-alert-warning",
+  },
+  online: {
+    label: "Live Sentinel-2 · U-Net",
+    dotClass: "bg-canopy",
+    pillClass: "border-canopy/30 bg-canopy-subtle text-canopy",
+  },
+  offline: {
+    label: "Demo Mode",
+    dotClass: "bg-text-tertiary",
+    pillClass: "border-separator-border bg-background-secondary-default text-text-secondary",
+  },
+};
+
 export interface NavbarProps {
   activeSection?: BhoomiNavSection;
   onSelectSection?: (section: BhoomiNavSection) => void;
   onReplayReveal: () => void;
   isReplaying?: boolean;
+  backendStatus?: BackendWakeStatus;
   className?: string;
 }
 
@@ -37,8 +65,10 @@ export function Navbar({
   onSelectSection,
   onReplayReveal,
   isReplaying = false,
+  backendStatus = "waking",
   className,
 }: NavbarProps) {
+  const statusMeta = STATUS_PILL_META[backendStatus];
   const handleLinkClick = (
     event: MouseEvent<HTMLAnchorElement>,
     section: BhoomiNavSection,
@@ -101,17 +131,34 @@ export function Navbar({
             })}
           </nav>
 
-          <Button
-            variant="secondary"
-            size="small"
-            leadingIcon={RiRefreshLine}
-            disabled={isReplaying}
-            aria-busy={isReplaying}
-            onClick={onReplayReveal}
-            className="shrink-0"
-          >
-            Replay Reveal
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              role="status"
+              aria-live="polite"
+              className={cx(
+                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-caption-1-medium whitespace-nowrap",
+                statusMeta.pillClass,
+              )}
+            >
+              <span
+                aria-hidden
+                className={cx("size-2 shrink-0 rounded-full", statusMeta.dotClass)}
+              />
+              <span>{statusMeta.label}</span>
+            </span>
+
+            <Button
+              variant="secondary"
+              size="small"
+              leadingIcon={RiRefreshLine}
+              disabled={isReplaying}
+              aria-busy={isReplaying}
+              onClick={onReplayReveal}
+              className="shrink-0"
+            >
+              Replay Reveal
+            </Button>
+          </div>
         </div>
       </div>
     </div>

@@ -6,7 +6,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type TouchEvent,
 } from "react";
+import { RiArrowUpSLine } from "@remixicon/react";
 import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { OverviewHeader } from "@/components/dashboard/OverviewHeader";
 import { Navbar, type BhoomiNavSection } from "@/components/layout/Navbar";
@@ -26,6 +28,7 @@ import {
   fetchRegionById,
   type SentinelImageryMetadata,
 } from "@/services/bhoomiApi";
+import { cx } from "@/utils/cx";
 
 const LazyDeforestationMap = lazy(() =>
   import("@/components/map/DeforestationMap").then((module) => ({
@@ -45,7 +48,7 @@ const INITIAL_DETAIL = buildFallbackRegionDetail(INITIAL_SECTOR_ID, "2026");
 
 function MapFallbackSkeleton() {
   return (
-    <div className="h-[440px] w-full rounded-3xl border border-border-button-default bg-background-primary-default p-4 shadow-card lg:h-full lg:min-h-[720px]">
+    <div className="-mx-4 h-[60vh] min-h-[380px] w-[calc(100%+2rem)] border-y border-border-button-default bg-background-primary-default p-4 shadow-card sm:mx-0 sm:w-full sm:rounded-3xl sm:border lg:h-full lg:min-h-[760px]">
       <Skeleton shape="rect" className="size-full rounded-2xl" />
     </div>
   );
@@ -94,7 +97,16 @@ export function Dashboard() {
   const [baseLayer, setBaseLayer] = useState<MapBaseLayer>("true-color");
   const [showAlertPolygons, setShowAlertPolygons] = useState<boolean>(true);
   const [isInspecting, setIsInspecting] = useState<boolean>(false);
+  const [loadingLabel, setLoadingLabel] = useState<string | undefined>(
+    undefined,
+  );
+  const [alertsSource, setAlertsSource] = useState<"api" | "fallback">(
+    "fallback",
+  );
+  const [isMobileInspectorOpen, setIsMobileInspectorOpen] =
+    useState<boolean>(false);
 
+  const dragStartYRef = useRef<number | null>(null);
   const inspectorAbortRef = useRef<AbortController | null>(null);
   const selectedSectorIdRef = useRef<string>(selectedSectorId);
   selectedSectorIdRef.current = selectedSectorId;
@@ -109,6 +121,7 @@ export function Dashboard() {
       const controller = new AbortController();
       inspectorAbortRef.current = controller;
 
+      setLoadingLabel(undefined);
       setIsInspecting(true);
 
       const delayPromise = new Promise<void>((resolve) => {
@@ -162,6 +175,7 @@ export function Dashboard() {
         });
         if (!controller.signal.aborted) {
           setSectors(result.data.features);
+          setAlertsSource(result.source);
           if (result.source === "api" && result.data.features.length > 0) {
             const exists = result.data.features.some(
               (feature) =>
@@ -193,6 +207,48 @@ export function Dashboard() {
   }, [loadRegionDetails, timeframe]);
 
   useEffect(() => {
+    if (metrics.backendStatus !== "online" || alertsSource !== "fallback") {
+      return;
+    }
+
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const result = await fetchAlertsGeoJson({
+          timeframe,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || result.source !== "api") return;
+
+        setSectors(result.data.features);
+        setAlertsSource("api");
+        if (result.data.features.length > 0) {
+          const exists = result.data.features.some(
+            (feature) => feature.properties.id === selectedSectorIdRef.current,
+          );
+          const targetId = exists
+            ? selectedSectorIdRef.current
+            : (
+                result.data.features.find(
+                  (feature) => feature.properties.id === "SEC-AMZ-RON",
+                ) ?? result.data.features[0]
+              ).properties.id;
+          if (!exists) {
+            setSelectedSectorId(targetId);
+          }
+          loadRegionDetails(targetId, 0, timeframe);
+        }
+      } catch {
+        // Ignore transient errors on background revalidation
+      }
+    })();
+
+    return () => {
+      controller.abort();
+    };
+  }, [alertsSource, loadRegionDetails, metrics.backendStatus, timeframe]);
+
+  useEffect(() => {
     return () => {
       inspectorAbortRef.current?.abort();
     };
@@ -209,6 +265,7 @@ export function Dashboard() {
     (sectorId: string) => {
       setCustomTarget(null);
       setSelectedSectorId(sectorId);
+      setIsMobileInspectorOpen(true);
       loadRegionDetails(sectorId, INSPECTOR_REVEAL_DELAY_MS, timeframe);
     },
     [loadRegionDetails, timeframe],
@@ -221,7 +278,9 @@ export function Dashboard() {
       inspectorAbortRef.current = controller;
 
       setCustomTarget([lat, lon]);
+      setLoadingLabel("Querying Sentinel-2 scenes & running U-Net…");
       setIsInspecting(true);
+      setIsMobileInspectorOpen(true);
       setStatusNote(undefined);
 
       void (async () => {
@@ -236,16 +295,38 @@ export function Dashboard() {
           setInspectedSector(result.data.sector);
           setInspectedImagery(result.data.imagery);
           setStatusNote(result.data.statusNote);
+          setLoadingLabel(undefined);
           setIsInspecting(false);
         } catch (error) {
           if (error instanceof DOMException && error.name === "AbortError") {
             return;
           }
           if (!controller.signal.aborted) {
+            setLoadingLabel(undefined);
             setIsInspecting(false);
           }
         }
       })();
+    },
+    [],
+  );
+
+  const handleDrawerTouchStart = useCallback(
+    (event: TouchEvent<HTMLButtonElement>) => {
+      dragStartYRef.current = event.touches[0]?.clientY ?? null;
+    },
+    [],
+  );
+
+  const handleDrawerTouchEnd = useCallback(
+    (event: TouchEvent<HTMLButtonElement>) => {
+      const startY = dragStartYRef.current;
+      dragStartYRef.current = null;
+      if (startY === null) return;
+      const endY = event.changedTouches[0]?.clientY ?? startY;
+      if (endY - startY > 40) {
+        setIsMobileInspectorOpen(false);
+      }
     },
     [],
   );
@@ -288,6 +369,7 @@ export function Dashboard() {
         onSelectSection={handleSelectSection}
         onReplayReveal={handleReplayReveal}
         isReplaying={metrics.isLoading}
+        backendStatus={metrics.backendStatus}
       />
 
       <main className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-4 pt-8 pb-16 sm:px-6">
@@ -327,28 +409,79 @@ export function Dashboard() {
             </ErrorBoundary>
           </div>
 
-          <div className="min-w-0">
-            <ErrorBoundary
-              title="Region Inspector Unavailable"
-              description="Unable to render sector details. Retry or select another polygon on the map."
-              resetKeys={[selectedSectorId, timeframe]}
-              onReset={() =>
-                loadRegionDetails(
-                  selectedSectorId,
-                  INSPECTOR_REVEAL_DELAY_MS,
-                  timeframe,
-                )
-              }
+          {isMobileInspectorOpen ? (
+            <div
+              aria-hidden="true"
+              onClick={() => setIsMobileInspectorOpen(false)}
+              className="fixed inset-0 z-30 bg-black/55 lg:hidden"
+            />
+          ) : null}
+
+          <div
+            className={cx(
+              "min-w-0",
+              isMobileInspectorOpen
+                ? "fixed inset-x-0 bottom-0 z-40 flex max-h-[82vh] flex-col rounded-t-3xl border-t border-mineral-border bg-background-primary-default shadow-card transition-transform duration-300 ease-out lg:static lg:z-auto lg:block lg:max-h-none lg:rounded-none lg:border-0 lg:bg-transparent lg:shadow-none"
+                : "hidden lg:block",
+            )}
+          >
+            <button
+              type="button"
+              onClick={() => setIsMobileInspectorOpen(false)}
+              onTouchStart={handleDrawerTouchStart}
+              onTouchEnd={handleDrawerTouchEnd}
+              aria-label="Collapse inspector drawer"
+              className="flex w-full shrink-0 items-center justify-center py-2.5 lg:hidden"
             >
-              <RegionInspector
-                sector={activeSector}
-                imagery={inspectedImagery}
-                statusNote={statusNote}
-                timeframe={timeframe}
-                isLoading={isInspecting}
-              />
-            </ErrorBoundary>
+              <span className="h-1.5 w-12 rounded-full bg-border-button-hover" />
+            </button>
+
+            <div className="overflow-y-auto overscroll-contain px-2 pb-4 lg:overflow-visible lg:p-0">
+              <ErrorBoundary
+                title="Region Inspector Unavailable"
+                description="Unable to render sector details. Retry or select another polygon on the map."
+                resetKeys={[selectedSectorId, timeframe]}
+                onReset={() =>
+                  loadRegionDetails(
+                    selectedSectorId,
+                    INSPECTOR_REVEAL_DELAY_MS,
+                    timeframe,
+                  )
+                }
+              >
+                <RegionInspector
+                  sector={activeSector}
+                  imagery={inspectedImagery}
+                  statusNote={statusNote}
+                  loadingLabel={loadingLabel}
+                  onCloseMobile={() => setIsMobileInspectorOpen(false)}
+                  timeframe={timeframe}
+                  isLoading={isInspecting}
+                />
+              </ErrorBoundary>
+            </div>
           </div>
+
+          {!isMobileInspectorOpen ? (
+            <button
+              type="button"
+              onClick={() => setIsMobileInspectorOpen(true)}
+              className="bhoomi-glass-lite fixed inset-x-3 bottom-3 z-30 flex items-center justify-between gap-3 rounded-2xl border border-mineral-border px-4 py-2.5 text-start shadow-card lg:hidden"
+            >
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-body-2-medium text-text-primary">
+                  {activeSector?.properties.name ?? "Region Inspector"}
+                </span>
+                <span className="text-caption-1-regular text-text-tertiary">
+                  Tap to inspect Sentinel-2 comparison &amp; U-Net mask
+                </span>
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-canopy/35 bg-canopy-subtle px-2.5 py-1 text-caption-1-semibold text-canopy">
+                <span>Inspect</span>
+                <RiArrowUpSLine className="size-4" aria-hidden />
+              </span>
+            </button>
+          ) : null}
         </section>
 
         <ErrorBoundary

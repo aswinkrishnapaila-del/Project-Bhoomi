@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from typing import Literal
 
 import numpy as np
@@ -27,6 +28,8 @@ SEVERE_PERIMETER_RGBA: tuple[int, int, int, int] = (252, 165, 165, 245)  # #fca5
 MODERATE_AMBER_RGBA: tuple[int, int, int, int] = (245, 158, 11, 165)
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
+_ONNX_SESSION_LOCK = Lock()
+_ONNX_SESSIONS: dict[Path, object] = {}
 
 
 @dataclass(slots=True)
@@ -34,6 +37,7 @@ class UnetSegmentationResult:
     """Segmentation probability map, binary loss masks, confidence, and RGBA PNG."""
 
     mode: Literal["onnx", "spectral"]
+    engine: Literal["unet-onnx", "spectral-fallback"]
     probability_map: np.ndarray
     severe_mask: np.ndarray
     moderate_mask: np.ndarray
@@ -282,21 +286,34 @@ class UnetEngine:
         if not self.has_onnx_weights():
             return None
 
-        try:
-            import onnxruntime as ort  # Lazy import so zero-config mode has no ORT dependency
+        resolved_path = self.model_path.resolve()
+        with _ONNX_SESSION_LOCK:
+            cached = _ONNX_SESSIONS.get(resolved_path)
+            if cached is not None:
+                self._session = cached
+                return cached
 
-            self._session = ort.InferenceSession(
-                str(self.model_path),
-                providers=["CPUExecutionProvider"],
-            )
-            logger.info("Loaded U-Net ONNX model from %s", self.model_path)
-        except Exception as exc:
-            logger.warning(
-                "Could not initialize ONNX Runtime for %s (%s); falling back to spectral detector.",
-                self.model_path,
-                exc,
-            )
-            self._session = None
+            try:
+                import onnxruntime as ort
+
+                sess_options = ort.SessionOptions()
+                sess_options.intra_op_num_threads = 1
+                sess_options.inter_op_num_threads = 1
+                session = ort.InferenceSession(
+                    str(resolved_path),
+                    sess_options=sess_options,
+                    providers=["CPUExecutionProvider"],
+                )
+                _ONNX_SESSIONS[resolved_path] = session
+                self._session = session
+                logger.info("Loaded U-Net ONNX model from %s", resolved_path)
+            except Exception as exc:
+                logger.warning(
+                    "Could not initialize ONNX Runtime for %s (%s); falling back to spectral detector.",
+                    resolved_path,
+                    exc,
+                )
+                self._session = None
 
         return self._session
 
@@ -307,14 +324,15 @@ class UnetEngine:
         *,
         baseline_bands: Mapping[str, np.ndarray] | None,
         current_bands: Mapping[str, np.ndarray] | None,
+        output_shape: tuple[int, int] | None = None,
     ) -> tuple[np.ndarray, float]:
         session = self._get_onnx_session()
         if session is None:
             raise RuntimeError("ONNX Runtime session is unavailable.")
 
         input_meta = session.get_inputs()[0]
-        raw_c = input_meta.shape[1] if len(input_meta.shape) >= 2 else 9
-        expected_channels = int(raw_c) if isinstance(raw_c, int) and raw_c > 0 else 9
+        raw_c = input_meta.shape[1] if len(input_meta.shape) >= 2 else 5
+        expected_channels = int(raw_c) if isinstance(raw_c, int) and raw_c > 0 else 5
         raw_h = input_meta.shape[2] if len(input_meta.shape) >= 4 else ONNX_INPUT_SIZE
         input_size = int(raw_h) if isinstance(raw_h, int) and raw_h > 0 else ONNX_INPUT_SIZE
 
@@ -341,7 +359,7 @@ class UnetEngine:
             prob_2d = 1.0 / (1.0 + np.exp(-np.clip(prob_2d, -30.0, 30.0)))
         prob_2d = np.clip(prob_2d, 0.0, 1.0).astype(np.float32)
 
-        target_h, target_w = ndvi_current.shape
+        target_h, target_w = output_shape if output_shape is not None else ndvi_current.shape
         prob_map = _resize_float_grid(prob_2d, target_h, target_w)
         prob_map = np.clip(prob_map, 0.0, 1.0).astype(np.float32)
 
@@ -369,6 +387,7 @@ class UnetEngine:
             )
 
         mode: Literal["onnx", "spectral"] = "spectral"
+        engine: Literal["unet-onnx", "spectral-fallback"] = "spectral-fallback"
         if self.has_onnx_weights():
             try:
                 probability_map, confidence = self._run_onnx_inference(
@@ -376,12 +395,14 @@ class UnetEngine:
                     ndvi_current,
                     baseline_bands=baseline_bands,
                     current_bands=current_bands,
+                    output_shape=(mask_size[1], mask_size[0]),
                 )
                 severe_mask = smooth_binary_mask(probability_map >= 0.65)
                 moderate_mask = smooth_binary_mask(
-                    (probability_map >= 0.40) & (~severe_mask)
+                    (probability_map >= 0.35) & (~severe_mask)
                 ) & (~severe_mask)
                 mode = "onnx"
+                engine = "unet-onnx"
             except Exception as exc:
                 logger.warning(
                     "ONNX inference failed (%s); using zero-config spectral detector.",
@@ -409,6 +430,7 @@ class UnetEngine:
 
         return UnetSegmentationResult(
             mode=mode,
+            engine=engine,
             probability_map=probability_map,
             severe_mask=severe_mask,
             moderate_mask=moderate_mask,

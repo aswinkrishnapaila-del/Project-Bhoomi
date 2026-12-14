@@ -10,4 +10,5 @@ pyproj
 shapely
 cachetools
 httpx
+onnxruntime
 

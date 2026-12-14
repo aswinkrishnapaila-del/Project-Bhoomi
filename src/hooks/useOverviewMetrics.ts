@@ -84,7 +84,9 @@ export function useOverviewMetrics(
   useEffect(() => {
     if (!enabled) return;
     setBackendStatus(getBackendWakeStatus());
-    const unsubscribe = subscribeBackendWakeStatus(setBackendStatus);
+    const unsubscribe = subscribeBackendWakeStatus((nextStatus) => {
+      setBackendStatus(nextStatus);
+    });
     void wakeBackend();
     return unsubscribe;
   }, [enabled]);
@@ -116,6 +118,13 @@ export function useOverviewMetrics(
       }
     })();
   }, [delayMs]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    if (backendStatus === "online" && source === "fallback" && !isLoading) {
+      replay();
+    }
+  }, [backendStatus, enabled, isLoading, replay, source]);
 
   useEffect(() => {
     if (!enabled) return;

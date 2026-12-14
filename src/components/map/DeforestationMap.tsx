@@ -330,22 +330,22 @@ export const DeforestationMap = memo(function DeforestationMap({
     <div
       style={{ contain: "layout paint" }}
       className={cx(
-        "relative h-[480px] w-full overflow-hidden rounded-3xl border border-border-button-default bg-background-primary-default shadow-card lg:h-full lg:min-h-[760px]",
+        "relative -mx-4 h-[60vh] min-h-[380px] w-[calc(100%+2rem)] overflow-hidden border-y border-border-button-default bg-background-primary-default shadow-card sm:mx-0 sm:w-full sm:rounded-3xl sm:border lg:h-full lg:min-h-[760px]",
         className,
       )}
     >
       {/* Floating top-left solid/high-opacity mineral control bar (no backdrop-filter) */}
       <div
-        className="pointer-events-none absolute top-3 start-3 z-[1000] max-w-[calc(100%-1.5rem)]"
+        className="pointer-events-none absolute top-2.5 start-2.5 end-2.5 z-[1000] sm:end-auto sm:max-w-[calc(100%-1.5rem)]"
         onPointerDown={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.stopPropagation()}
         onDoubleClick={(event) => event.stopPropagation()}
         onWheel={(event) => event.stopPropagation()}
       >
-        <div className="bhoomi-map-overlay pointer-events-auto flex flex-col gap-2 rounded-2xl p-2 shadow-sidebar">
-          <div className="relative flex flex-wrap items-center gap-2">
+        <div className="bhoomi-map-overlay pointer-events-auto flex flex-col gap-1.5 rounded-2xl p-1.5 shadow-sidebar sm:gap-2 sm:p-2">
+          <div className="relative flex flex-wrap items-center gap-1.5 sm:gap-2">
             {/* Place search / coordinates input */}
-            <div className="relative min-w-[210px] flex-1 sm:max-w-[260px]">
+            <div className="relative min-w-0 flex-1 basis-full sm:basis-auto sm:min-w-[200px] sm:max-w-[260px]">
               <div className="flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1.5 focus-within:ring-2 focus-within:ring-border-focus-ring">
                 <RiSearchLine
                   className="size-3.5 shrink-0 text-foreground-icon-tertiary"
@@ -421,7 +421,7 @@ export const DeforestationMap = memo(function DeforestationMap({
             </div>
 
             {/* Quick-jump hotspots selector */}
-            <div className="flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-2 py-1.5">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-2 py-1.5 sm:flex-initial">
               <RiCompass3Line
                 className="size-3.5 shrink-0 text-canopy"
                 aria-hidden
@@ -438,7 +438,7 @@ export const DeforestationMap = memo(function DeforestationMap({
                     handleJumpToHotspot(event.target.value);
                   }
                 }}
-                className="max-w-[165px] cursor-pointer bg-transparent text-caption-1-medium text-text-primary outline-none"
+                className="w-full min-w-0 cursor-pointer bg-transparent text-caption-1-medium text-text-primary outline-none sm:max-w-[165px]"
               >
                 <option value="" className="bg-background-primary-default">
                   Jump to hotspot...

@@ -76,6 +76,7 @@ class SentinelComparisonResult:
     before_webp: bytes
     after_webp: bytes
     warning: str | None = None
+    current_bands: dict[str, np.ndarray] | None = None
 
 
 def _resolve_asset_href(item: pystac.Item, *keys: str) -> str | None:
@@ -313,7 +314,7 @@ def _read_scene_bands_and_chip(
     max_width: int = DEFAULT_CHIP_WIDTH,
     max_height: int = DEFAULT_CHIP_HEIGHT,
     timeout_seconds: float = DEFAULT_COG_TIMEOUT_SECONDS,
-) -> tuple[np.ndarray, float, bytes, tuple[int, int]]:
+) -> tuple[np.ndarray, float, bytes, tuple[int, int], dict[str, np.ndarray]]:
     """Read NIR/Red for NDVI plus a true-color WebP chip from a single Sentinel-2 scene."""
     if target_shape is not None:
         resolved_shape = (
@@ -418,6 +419,8 @@ def _read_scene_bands_and_chip(
                 exc,
             )
 
+    green_data: np.ndarray | None = None
+    blue_data: np.ndarray | None = None
     if rgb_uint8 is None:
         if scene.green_href and scene.blue_href:
             green_data, _ = read_cog_window(
@@ -442,8 +445,19 @@ def _read_scene_bands_and_chip(
         else:
             rgb_uint8 = stretch_rgb_to_uint8(red_data, nir_data, red_data)
 
+    if green_data is None:
+        green_data = (rgb_uint8[:, :, 1].astype(np.float32) / 255.0) * 0.25
+    if blue_data is None:
+        blue_data = (rgb_uint8[:, :, 2].astype(np.float32) / 255.0) * 0.25
+
+    bands = {
+        "red": red_data,
+        "green": green_data,
+        "blue": blue_data,
+        "nir": nir_data,
+    }
     chip_webp = encode_rgb_webp(rgb_uint8)
-    return ndvi_arr, ndvi_mean, chip_webp, resolved_shape
+    return ndvi_arr, ndvi_mean, chip_webp, resolved_shape, bands
 
 
 def _render_fallback_chip(
@@ -752,10 +766,10 @@ class SentinelStacService:
                         max_height=max_height,
                         timeout_seconds=self.cog_timeout_seconds,
                     )
-                    baseline_arr, ndvi_baseline, before_webp, _ = base_fut.result()
-                    current_arr, ndvi_current, after_webp, _ = curr_fut.result()
+                    baseline_arr, ndvi_baseline, before_webp, _, _ = base_fut.result()
+                    current_arr, ndvi_current, after_webp, _, current_bands = curr_fut.result()
             else:
-                baseline_arr, ndvi_baseline, before_webp, chip_shape = (
+                baseline_arr, ndvi_baseline, before_webp, chip_shape, _ = (
                     _read_scene_bands_and_chip(
                         baseline_scene,
                         normalized_bbox,
@@ -766,13 +780,15 @@ class SentinelStacService:
                     )
                 )
 
-                current_arr, ndvi_current, after_webp, _ = _read_scene_bands_and_chip(
-                    current_scene,
-                    normalized_bbox,
-                    target_shape=chip_shape,
-                    max_width=max_width,
-                    max_height=max_height,
-                    timeout_seconds=self.cog_timeout_seconds,
+                current_arr, ndvi_current, after_webp, _, current_bands = (
+                    _read_scene_bands_and_chip(
+                        current_scene,
+                        normalized_bbox,
+                        target_shape=chip_shape,
+                        max_width=max_width,
+                        max_height=max_height,
+                        timeout_seconds=self.cog_timeout_seconds,
+                    )
                 )
 
             ndvi_delta = round(ndvi_current - ndvi_baseline, 4)
@@ -791,6 +807,7 @@ class SentinelStacService:
                 ndvi_current_array=current_arr,
                 before_webp=before_webp,
                 after_webp=after_webp,
+                current_bands=current_bands,
             )
         except Exception as exc:
             result = _build_fallback_result(

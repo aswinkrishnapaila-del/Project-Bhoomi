@@ -295,6 +295,7 @@ class RegionCacheService:
             unet_result = self._unet_engine.predict(
                 ndvi_base_arr,
                 ndvi_curr_arr,
+                current_bands=stac_result.current_bands if stac_result.source == "stac" else None,
                 mask_size=(DEFAULT_MASK_WIDTH, DEFAULT_MASK_HEIGHT),
             )
 
@@ -433,6 +434,7 @@ class RegionCacheService:
             unet_result = self._unet_engine.predict(
                 stac_result.ndvi_baseline_array,
                 stac_result.ndvi_current_array,
+                current_bands=stac_result.current_bands,
                 mask_size=(CUSTOM_CHIP_WIDTH, CUSTOM_CHIP_HEIGHT),
             )
 

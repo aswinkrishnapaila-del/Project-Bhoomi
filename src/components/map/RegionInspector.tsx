@@ -297,35 +297,51 @@ function UnetMaskOverlay({
   );
 }
 
-function InspectorSkeleton() {
+function InspectorSkeleton({ loadingLabel }: { loadingLabel?: string }) {
   return (
-    <div className="flex flex-col gap-3.5" aria-hidden="true">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex flex-1 flex-col gap-1.5">
-          <Skeleton shape="text" className="h-6 w-4/5" />
-          <Skeleton shape="text" className="h-4 w-1/2" />
+    <div className="flex flex-col gap-3.5">
+      {loadingLabel ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-2 rounded-xl border border-canopy/30 bg-canopy-subtle px-3 py-2 text-caption-1-medium text-canopy"
+        >
+          <span
+            aria-hidden
+            className="size-2 shrink-0 animate-pulse rounded-full bg-canopy"
+          />
+          <span>{loadingLabel}</span>
         </div>
-        <Skeleton shape="rect" className="h-6 w-24 rounded-md" />
+      ) : null}
+
+      <div className="flex flex-col gap-3.5" aria-hidden="true">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-1 flex-col gap-1.5">
+            <Skeleton shape="text" className="h-6 w-4/5" />
+            <Skeleton shape="text" className="h-4 w-1/2" />
+          </div>
+          <Skeleton shape="rect" className="h-6 w-24 rounded-md" />
+        </div>
+
+        <Skeleton shape="rect" className="aspect-[16/11] w-full rounded-[14px]" />
+
+        {/* U-Net control bar placeholder */}
+        <Skeleton shape="rect" className="h-[46px] w-full rounded-xl" />
+
+        {/* NDVI Delta readout placeholder */}
+        <Skeleton shape="rect" className="h-[136px] w-full rounded-2xl" />
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <Skeleton shape="rect" className="h-[74px] w-full" />
+          <Skeleton shape="rect" className="h-[74px] w-full" />
+        </div>
+
+        <Divider />
+
+        <Skeleton shape="rect" className="h-[76px] w-full" />
+        <Skeleton shape="rect" className="h-[92px] w-full" />
+        <Skeleton shape="text" className="h-4 w-3/4" />
       </div>
-
-      <Skeleton shape="rect" className="aspect-[16/10] w-full rounded-[14px]" />
-
-      {/* U-Net control bar placeholder */}
-      <Skeleton shape="rect" className="h-[46px] w-full rounded-xl" />
-
-      {/* NDVI Delta readout placeholder */}
-      <Skeleton shape="rect" className="h-[136px] w-full rounded-2xl" />
-
-      <div className="grid grid-cols-2 gap-2.5">
-        <Skeleton shape="rect" className="h-[74px] w-full" />
-        <Skeleton shape="rect" className="h-[74px] w-full" />
-      </div>
-
-      <Divider />
-
-      <Skeleton shape="rect" className="h-[76px] w-full" />
-      <Skeleton shape="rect" className="h-[92px] w-full" />
-      <Skeleton shape="text" className="h-4 w-3/4" />
     </div>
   );
 }
@@ -334,6 +350,8 @@ export interface RegionInspectorProps {
   sector: ForestSectorFeature | null;
   imagery?: SentinelImageryMetadata;
   statusNote?: string;
+  loadingLabel?: string;
+  onCloseMobile?: () => void;
   timeframe: MapTimeframe;
   isLoading: boolean;
   className?: string;
@@ -343,6 +361,8 @@ export function RegionInspector({
   sector,
   imagery,
   statusNote,
+  loadingLabel,
+  onCloseMobile,
   timeframe,
   isLoading,
   className,
@@ -537,14 +557,26 @@ export function RegionInspector({
     >
       <BhoomiGlassCard
         title="Region Inspector"
-        subtitle="Click any map polygon to inspect sector telemetry"
+        subtitle="Click any map polygon or coordinate to inspect"
         headerAction={
-          <Chip variant="caption" color="soft">
-            {timeframe}
-          </Chip>
+          <div className="flex items-center gap-1.5">
+            <Chip variant="caption" color="soft">
+              {timeframe}
+            </Chip>
+            {onCloseMobile ? (
+              <Button
+                variant="secondary"
+                size="small"
+                leadingIcon={RiCloseLine}
+                onClick={onCloseMobile}
+                aria-label="Close inspector drawer"
+                className="lg:hidden"
+              />
+            ) : null}
+          </div>
         }
         isLoading={isLoading}
-        skeleton={<InspectorSkeleton />}
+        skeleton={<InspectorSkeleton loadingLabel={loadingLabel} />}
         className="h-full"
       >
         {sector && snapshot && badge ? (
