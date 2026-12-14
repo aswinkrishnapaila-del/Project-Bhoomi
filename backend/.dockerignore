@@ -1,5 +1,9 @@
 .venv
 .venv/
+training/.venv-train/
+training/data/
+training/checkpoints/
+*.fp32.onnx
 __pycache__/
 *.py[cod]
 *$py.class

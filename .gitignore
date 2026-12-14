@@ -22,6 +22,10 @@ venv/
 backend/.venv/
 backend/venv/
 backend/.env
+backend/training/.venv-train/
+backend/training/data/
+backend/training/checkpoints/
+*.fp32.onnx
 .pytest_cache/
 
 # Editor directories and files

@@ -50,6 +50,7 @@ class RegionDetail(BaseModel):
     after_image_url: str | None = None
     unet_mask_url: str | None = None
     unet_confidence: float = Field(..., ge=0.0, le=1.0)
+    unet_engine: Literal["unet-onnx", "spectral-fallback"] | None = None
     ndvi_baseline: float = Field(..., ge=-1.0, le=1.0)
     ndvi_current: float = Field(..., ge=-1.0, le=1.0)
     ndvi_delta: float = Field(..., ge=-2.0, le=2.0)

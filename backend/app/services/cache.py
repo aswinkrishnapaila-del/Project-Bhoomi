@@ -91,6 +91,7 @@ class CachedRegionTelemetry:
     source: Literal["seed", "stac", "fallback"]
     updated_at: datetime
     status_note: str | None = None
+    unet_engine: Literal["unet-onnx", "spectral-fallback"] | None = None
 
 
 def compute_bbox_from_radius(
@@ -344,6 +345,7 @@ class RegionCacheService:
                 detected_date=detected_date,
                 source="stac" if stac_result.source == "stac" else "fallback",
                 updated_at=datetime.now(timezone.utc),
+                unet_engine=unet_result.engine,
             )
 
             with self._cache_lock:
@@ -534,6 +536,7 @@ class RegionCacheService:
                 source="stac" if stac_result.source == "stac" else "fallback",
                 updated_at=datetime.now(timezone.utc),
                 status_note=status_note,
+                unet_engine=unet_result.engine,
             )
 
             with self._cache_lock:
@@ -653,6 +656,7 @@ class RegionCacheService:
             after_image_url=f"{prefix}/after",
             unet_mask_url=f"{prefix}/mask",
             unet_confidence=telemetry.unet_confidence,
+            unet_engine=telemetry.unet_engine,
             ndvi_baseline=telemetry.ndvi_baseline,
             ndvi_current=telemetry.ndvi_current,
             ndvi_delta=telemetry.ndvi_delta,

@@ -38,8 +38,8 @@ DEFAULT_CURRENT_FALLBACK_DATETIME = "2025-01-01T00:00:00Z/2026-12-31T23:59:59Z"
 
 DEFAULT_CHIP_WIDTH = 512
 DEFAULT_CHIP_HEIGHT = 320
-DEFAULT_STAC_TIMEOUT_SECONDS = 8.0
-DEFAULT_COG_TIMEOUT_SECONDS = 12.0
+DEFAULT_STAC_TIMEOUT_SECONDS = 12.0
+DEFAULT_COG_TIMEOUT_SECONDS = 30.0
 
 BBox = tuple[float, float, float, float]
 
@@ -118,13 +118,13 @@ def extract_scene_assets(item: pystac.Item) -> SceneAssets:
 
 
 def _rasterio_env(timeout_seconds: float) -> rasterio.Env:
-    connect_timeout = min(max(timeout_seconds, 1.0), 8.0)
+    connect_timeout = min(max(timeout_seconds, 1.0), 10.0)
     return rasterio.Env(
         GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
         AWS_NO_SIGN_REQUEST="YES",
         GDAL_HTTP_TIMEOUT=str(int(math.ceil(timeout_seconds))),
         GDAL_HTTP_CONNECTTIMEOUT=str(int(math.ceil(connect_timeout))),
-        GDAL_HTTP_MAX_RETRY="1",
+        GDAL_HTTP_MAX_RETRY="2",
         GDAL_HTTP_MULTIPLEX="YES",
         VSI_CACHE="TRUE",
         VSI_CACHE_SIZE="26214400",

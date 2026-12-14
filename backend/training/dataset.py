@@ -35,6 +35,7 @@ DEFAULT_BIOME_PATCHES: tuple[BiomePatchSpec, ...] = (
     BiomePatchSpec("eastern_ghats_vizag", (82.76, 17.83, 83.00, 18.01)),
     BiomePatchSpec("borneo_kalimantan", (113.76, -2.51, 114.00, -2.33)),
     BiomePatchSpec("congo_ituri", (28.44, 1.35, 28.68, 1.53)),
+    BiomePatchSpec("sundarbans_edge", (88.82, 21.75, 89.06, 21.93)),
 )
 
 
@@ -172,6 +173,36 @@ def build_training_sample(
     return x, y_2d[None, ...]
 
 
+def build_tiled_training_samples(
+    spec: BiomePatchSpec,
+    *,
+    label_geotiff: Path | None = None,
+    patch_size: int = PATCH_SIZE,
+    tiles_per_side: int = 3,
+) -> list[tuple[str, np.ndarray, np.ndarray]]:
+    """
+    Download a `(tiles_per_side * patch_size)` window per biome once and slice it
+    into `tiles_per_side^2` non-overlapping `256x256` chips cleanly.
+    """
+    full_size = patch_size * max(1, tiles_per_side)
+    full = build_training_sample(
+        spec,
+        label_geotiff=label_geotiff,
+        patch_size=full_size,
+    )
+    if full is None:
+        return []
+
+    x_full, y_full = full
+    chips: list[tuple[str, np.ndarray, np.ndarray]] = []
+    for row in range(max(1, tiles_per_side)):
+        for col in range(max(1, tiles_per_side)):
+            r0, r1 = row * patch_size, (row + 1) * patch_size
+            c0, c1 = col * patch_size, (col + 1) * patch_size
+            x_tile = x_full[:, r0:r1, c0:c1]
+            y_tile = y_full[:, r0:r1, c0:c1]
+            chips.append((f"{spec.name}_r{row}_c{col}", x_tile, y_tile))
+    return chips
 def create_pytorch_dataset(data_dir: Path, augment: bool = True):
     """Instantiate a PyTorch Dataset reading `.npz` patches from `data_dir`."""
     import torch
@@ -222,17 +253,22 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Build 256x256 Sentinel-2 training chips.")
     parser.add_argument("--out-dir", type=Path, default=Path("training/data"))
     parser.add_argument("--label-geotiff", type=Path, default=None)
+    parser.add_argument("--tiles-per-side", type=int, default=3)
     args = parser.parse_args()
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    total_chips = 0
     for spec in DEFAULT_BIOME_PATCHES:
-        sample = build_training_sample(spec, label_geotiff=args.label_geotiff)
-        if sample is None:
-            continue
-        x, y = sample
-        out_path = args.out_dir / f"{spec.name}.npz"
-        np.savez_compressed(out_path, x=x, y=y)
-        print(f"Saved {out_path} | x={x.shape} loss_frac={float(y.mean()):.4f}")
+        tiles = build_tiled_training_samples(
+            spec,
+            label_geotiff=args.label_geotiff,
+            tiles_per_side=args.tiles_per_side,
+        )
+        for chip_name, x, y in tiles:
+            out_path = args.out_dir / f"{chip_name}.npz"
+            np.savez_compressed(out_path, x=x, y=y)
+            total_chips += 1
+        print(f"Prepared {len(tiles)} chips for {spec.name} (total={total_chips})")
 
 
 if __name__ == "__main__":

@@ -40,6 +40,7 @@ def train(
     epochs: int = 25,
     batch_size: int = 8,
     lr: float = 3e-4,
+    num_workers: int = 0,
 ) -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     dataset = create_pytorch_dataset(data_dir, augment=True)
@@ -54,8 +55,18 @@ def train(
     else:
         train_ds, val_ds = random_split(dataset, [train_size, val_size])
 
-    train_loader = DataLoader(train_ds, batch_size=min(batch_size, len(train_ds)), shuffle=True)
-    val_loader = DataLoader(val_ds, batch_size=min(batch_size, len(val_ds)), shuffle=False)
+    train_loader = DataLoader(
+        train_ds,
+        batch_size=min(batch_size, len(train_ds)),
+        shuffle=True,
+        num_workers=num_workers,
+    )
+    val_loader = DataLoader(
+        val_ds,
+        batch_size=min(batch_size, len(val_ds)),
+        shuffle=False,
+        num_workers=num_workers,
+    )
 
     model = build_unet_model().to(device)
     bce_loss = nn.BCEWithLogitsLoss()
@@ -125,6 +136,7 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=25)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--lr", type=float, default=3e-4)
+    parser.add_argument("--num-workers", type=int, default=0)
     args = parser.parse_args()
 
     train(
@@ -133,6 +145,7 @@ def main() -> None:
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,
+        num_workers=args.num_workers,
     )
 
 
