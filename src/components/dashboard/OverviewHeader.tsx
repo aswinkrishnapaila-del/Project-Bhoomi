@@ -49,18 +49,24 @@ const KPI_PLACEHOLDER_IDS: readonly OverviewKpiId[] = [
   "afforestation-recovery-index",
 ];
 
-function HeroSkeleton() {
+function HeroSkeleton({ isWaking = false }: { isWaking?: boolean }) {
   return (
-    <div className="flex flex-col gap-4" aria-hidden="true">
+    <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Skeleton shape="text" className="h-5 w-44" />
-        <Skeleton shape="text" className="h-4 w-52" />
+        {isWaking ? (
+          <Chip variant="caption" color="yellow">
+            Waking satellite engine...
+          </Chip>
+        ) : (
+          <Skeleton shape="text" className="h-4 w-52" />
+        )}
       </div>
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5" aria-hidden="true">
         <Skeleton shape="text" className="h-[34px] w-80 max-w-full" />
         <Skeleton shape="text" className="h-5 w-full max-w-2xl" />
       </div>
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3" aria-hidden="true">
         {[0, 1, 2].map((slot) => (
           <Skeleton key={slot} shape="rect" className="h-[58px] w-full" />
         ))}
@@ -133,8 +139,9 @@ export interface OverviewHeaderProps {
 
 export function OverviewHeader({ metrics, className }: OverviewHeaderProps) {
   const localMetrics = useOverviewMetrics(900, !metrics);
-  const { data, isLoading } = metrics ?? localMetrics;
+  const { data, isLoading, backendStatus } = metrics ?? localMetrics;
   const hero = data?.hero;
+  const isWaking = backendStatus === "waking";
 
   return (
     <section
@@ -144,7 +151,7 @@ export function OverviewHeader({ metrics, className }: OverviewHeaderProps) {
     >
       <BhoomiGlassCard
         isLoading={isLoading || !hero}
-        skeleton={<HeroSkeleton />}
+        skeleton={<HeroSkeleton isWaking={isWaking} />}
         surfaceClassName="p-5"
       >
         {hero ? (

@@ -12,9 +12,88 @@ import {
 } from "@/data/overviewMetrics";
 
 const DEFAULT_API_BASE_URL = "http://localhost:8000";
-const DEFAULT_REQUEST_TIMEOUT_MS = 2500;
+const DEFAULT_REQUEST_TIMEOUT_MS = 65_000;
+const DEFAULT_REGION_TIMEOUT_MS = 65_000;
+const DEFAULT_WAKE_TIMEOUT_MS = 65_000;
+const SLOW_WAKE_THRESHOLD_MS = 1_500;
 
 export type ApiDataSource = "api" | "fallback";
+export type BackendWakeStatus = "idle" | "waking" | "online" | "offline";
+
+const liveFeatureById = new Map<string, ForestSectorFeature>();
+let currentWakeStatus: BackendWakeStatus = "idle";
+let inFlightWakePromise: Promise<BackendWakeStatus> | null = null;
+const wakeListeners = new Set<(status: BackendWakeStatus) => void>();
+
+function setWakeStatus(next: BackendWakeStatus): void {
+  if (currentWakeStatus === next) return;
+  currentWakeStatus = next;
+  for (const listener of wakeListeners) {
+    listener(next);
+  }
+}
+
+export function getBackendWakeStatus(): BackendWakeStatus {
+  return currentWakeStatus;
+}
+
+export function subscribeBackendWakeStatus(
+  listener: (status: BackendWakeStatus) => void,
+): () => void {
+  wakeListeners.add(listener);
+  return () => {
+    wakeListeners.delete(listener);
+  };
+}
+
+/**
+ * Ping `/health` on page load with a 65s cold-start timeout so sleeping hosts
+ * (e.g. Render Free tier) warm cleanly without dropping straight to mock data.
+ */
+export function wakeBackend(): Promise<BackendWakeStatus> {
+  if (currentWakeStatus === "online") {
+    return Promise.resolve("online");
+  }
+  if (inFlightWakePromise !== null) {
+    return inFlightWakePromise;
+  }
+
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(
+    () => controller.abort(),
+    DEFAULT_WAKE_TIMEOUT_MS,
+  );
+  const slowTimerId = window.setTimeout(() => {
+    if (currentWakeStatus === "idle") {
+      setWakeStatus("waking");
+    }
+  }, SLOW_WAKE_THRESHOLD_MS);
+
+  inFlightWakePromise = (async (): Promise<BackendWakeStatus> => {
+    try {
+      const response = await fetch(`${getApiBaseUrl()}/health`, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (response.ok) {
+        setWakeStatus("online");
+        return "online";
+      }
+      setWakeStatus("offline");
+      return "offline";
+    } catch {
+      setWakeStatus("offline");
+      return "offline";
+    } finally {
+      window.clearTimeout(timeoutId);
+      window.clearTimeout(slowTimerId);
+      inFlightWakePromise = null;
+    }
+  })();
+
+  return inFlightWakePromise;
+}
 
 export interface ApiResult<T> {
   readonly data: T;
@@ -74,15 +153,233 @@ function isOverviewMetricsPayload(
   );
 }
 
-function isAlertsGeoJsonCollection(
+function formatHectareValue(ha: number): string {
+  if (ha >= 1_000_000) {
+    return `${(ha / 1_000_000).toFixed(1)}M`;
+  }
+  return Math.round(ha).toLocaleString("en-US");
+}
+
+function normalizeOverviewMetricsPayload(
   value: unknown,
-): value is FeatureCollection<Polygon, ForestSectorProperties> {
-  if (!isObjectRecord(value)) return false;
-  return (
-    value.type === "FeatureCollection" &&
-    Array.isArray(value.features) &&
-    value.features.length > 0
-  );
+): OverviewMetricsPayload | null {
+  if (isOverviewMetricsPayload(value)) {
+    return value;
+  }
+  if (!isObjectRecord(value)) return null;
+
+  const monitoredHa = value.monitored_canopy_ha;
+  const recentLossHa = value.recent_loss_ha;
+  const lossDeltaPct = value.loss_delta_pct;
+  const activeAlerts = value.active_alert_zones;
+  const recoveryIndex = value.afforestation_recovery_index;
+
+  if (
+    typeof monitoredHa !== "number" ||
+    typeof recentLossHa !== "number" ||
+    typeof lossDeltaPct !== "number" ||
+    typeof activeAlerts !== "number" ||
+    typeof recoveryIndex !== "number"
+  ) {
+    return null;
+  }
+
+  const formattedDelta = `${lossDeltaPct >= 0 ? "+" : ""}${lossDeltaPct.toFixed(1)}% vs baseline`;
+
+  return {
+    hero: {
+      eyebrow: "Live Sentinel-2 & U-Net Telemetry",
+      headline: OVERVIEW_METRICS_FIXTURE.hero.headline,
+      description: OVERVIEW_METRICS_FIXTURE.hero.description,
+      syncedLabel: "Synced live · FastAPI & Element 84 STAC",
+      biomes: OVERVIEW_METRICS_FIXTURE.hero.biomes,
+    },
+    kpis: [
+      {
+        id: "monitored-canopy-area",
+        label: "Monitored Canopy Area",
+        value: formatHectareValue(monitoredHa),
+        unit: "ha",
+        delta: `${liveFeatureById.size || 6} watersheds`,
+        context: "Live intact & secondary canopy extent",
+        tone: "canopy",
+      },
+      {
+        id: "recent-tree-cover-loss",
+        label: "Recent Tree Cover Loss",
+        value: formatHectareValue(recentLossHa),
+        unit: "ha",
+        delta: formattedDelta,
+        context: "Aggregated Sentinel-2 & U-Net loss mask",
+        tone: lossDeltaPct > 0 ? "critical" : "canopy",
+      },
+      {
+        id: "active-alert-zones",
+        label: "Active Alert Zones",
+        value: Math.round(activeAlerts).toLocaleString("en-US"),
+        unit: "polygons",
+        delta: activeAlerts > 0 ? "Warning & critical" : "All clear",
+        context: "Active rapid-response sector advisories",
+        tone: activeAlerts > 0 ? "warning" : "canopy",
+      },
+      {
+        id: "afforestation-recovery-index",
+        label: "Afforestation Recovery Index",
+        value: recoveryIndex.toFixed(1),
+        unit: "/ 100",
+        delta: recoveryIndex >= 70 ? "Steady gain" : "Monitoring",
+        context: "Canopy retention & NDVI recovery score",
+        tone: recoveryIndex >= 70 ? "canopy" : "warning",
+      },
+    ],
+  };
+}
+
+function formatCoordinatesLabel(lat: number, lon: number): string {
+  const latDir = lat >= 0 ? "N" : "S";
+  const lonDir = lon >= 0 ? "E" : "W";
+  return `${Math.abs(lat).toFixed(2)}° ${latDir}, ${Math.abs(lon).toFixed(2)}° ${lonDir}`;
+}
+
+function computePolygonCenter(geometry: Polygon): readonly [number, number] {
+  const ring = geometry.coordinates[0] ?? [];
+  if (ring.length === 0) return [0, 0];
+  const unique =
+    ring.length > 1 &&
+    ring[0][0] === ring[ring.length - 1][0] &&
+    ring[0][1] === ring[ring.length - 1][1]
+      ? ring.slice(0, -1)
+      : ring;
+  const count = Math.max(unique.length, 1);
+  const sumLon = unique.reduce((acc, pt) => acc + pt[0], 0);
+  const sumLat = unique.reduce((acc, pt) => acc + pt[1], 0);
+  return [Number((sumLat / count).toFixed(4)), Number((sumLon / count).toFixed(4))];
+}
+
+function isSeverity(value: unknown): value is "healthy" | "warning" | "critical" {
+  return value === "healthy" || value === "warning" || value === "critical";
+}
+
+function resolveApiUrl(rawUrl: unknown): string | undefined {
+  if (typeof rawUrl !== "string" || rawUrl.trim().length === 0) {
+    return undefined;
+  }
+  const trimmed = rawUrl.trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return `${getApiBaseUrl()}${trimmed.startsWith("/") ? "" : "/"}${trimmed}`;
+}
+
+function normalizeAlertsGeoJson(
+  value: unknown,
+): FeatureCollection<Polygon, ForestSectorProperties> | null {
+  if (!isObjectRecord(value)) return null;
+  if (value.type !== "FeatureCollection" || !Array.isArray(value.features)) {
+    return null;
+  }
+  if (value.features.length === 0) return null;
+
+  const features: ForestSectorFeature[] = [];
+  for (const rawFeature of value.features) {
+    if (!isObjectRecord(rawFeature) || rawFeature.type !== "Feature") continue;
+    if (!isObjectRecord(rawFeature.geometry) || rawFeature.geometry.type !== "Polygon") {
+      continue;
+    }
+    if (!isObjectRecord(rawFeature.properties)) continue;
+
+    const props = rawFeature.properties;
+    const geometry = rawFeature.geometry as unknown as Polygon;
+
+    if (isObjectRecord(props.byTimeframe)) {
+      const legacy = rawFeature as unknown as ForestSectorFeature;
+      liveFeatureById.set(legacy.properties.id, legacy);
+      features.push(legacy);
+      continue;
+    }
+
+    const id = typeof props.id === "string" ? props.id : null;
+    const name = typeof props.name === "string" ? props.name : null;
+    const watershed =
+      typeof props.watershed === "string" ? props.watershed : "Monitored Basin";
+    const severity = isSeverity(props.severity) ? props.severity : "warning";
+    const areaHa = typeof props.area_ha === "number" ? props.area_ha : 40000;
+    const areaLossHa =
+      typeof props.area_loss_ha === "number" ? props.area_loss_ha : 0;
+    const canopyPct =
+      typeof props.canopy_cover_pct === "number" ? props.canopy_cover_pct : 82;
+    const ndviBaseline =
+      typeof props.ndvi_baseline === "number" ? props.ndvi_baseline : 0.72;
+    const ndviCurrent =
+      typeof props.ndvi_current === "number" ? props.ndvi_current : 0.65;
+    const ndviDelta =
+      typeof props.ndvi_delta === "number"
+        ? props.ndvi_delta
+        : Number((ndviCurrent - ndviBaseline).toFixed(2));
+    const unetConfidence =
+      typeof props.unet_confidence === "number" ? props.unet_confidence : 0.88;
+    const primaryDriver =
+      typeof props.primary_driver === "string"
+        ? props.primary_driver
+        : "Sentinel-2 canopy disturbance sweep";
+    const detectedDate =
+      typeof props.detected_date === "string" ? props.detected_date : "2026-11-20";
+
+    if (!id || !name) continue;
+
+    const center = computePolygonCenter(geometry);
+    const baselineCoverPct = Math.min(
+      99.5,
+      Math.max(canopyPct, canopyPct + Math.max(0, -ndviDelta * 45)),
+    );
+
+    const normalized: ForestSectorFeature = {
+      type: "Feature",
+      geometry,
+      properties: {
+        id,
+        name,
+        watershed,
+        coordinatesLabel: formatCoordinatesLabel(center[0], center[1]),
+        center,
+        areaHa,
+        byTimeframe: {
+          "2024": {
+            status: ndviBaseline >= 0.7 ? "healthy" : "warning",
+            estimatedLossHa: Math.round(areaLossHa * 0.45),
+            canopyCoverPct: Number(baselineCoverPct.toFixed(1)),
+            ndviMean: ndviBaseline,
+            ndviBaseline,
+            ndviCurrent: ndviBaseline,
+            ndviDelta: 0,
+            unetConfidence,
+            primaryDriver: "2024 dry-season baseline pass",
+            recommendedIntervention:
+              "Maintain Sentinel-2 baseline perimeter tracking.",
+            detectedDate: "2024-08-15",
+          },
+          "2026": {
+            status: severity,
+            estimatedLossHa: areaLossHa,
+            canopyCoverPct: Number(canopyPct.toFixed(1)),
+            ndviMean: ndviCurrent,
+            ndviBaseline,
+            ndviCurrent,
+            ndviDelta,
+            unetConfidence,
+            primaryDriver,
+            recommendedIntervention:
+              "Inspect Sentinel-2 before/after slider and deploy field verification.",
+            detectedDate,
+          },
+        },
+      },
+    };
+    liveFeatureById.set(id, normalized);
+    features.push(normalized);
+  }
+
+  return features.length > 0 ? { type: "FeatureCollection", features } : null;
 }
 
 function isForestSectorFeature(value: unknown): value is ForestSectorFeature {
@@ -167,7 +464,152 @@ function normalizeRegionDetail(value: unknown): RegionDetailPayload | null {
       : undefined;
     return { sector: value.sector, imagery };
   }
-  return null;
+
+  // Normalize FastAPI `RegionDetail` schema payload from `/api/v1/regions/{id}`
+  if (!isObjectRecord(value)) return null;
+  if (
+    typeof value.id !== "string" ||
+    typeof value.name !== "string" ||
+    typeof value.ndvi_baseline !== "number" ||
+    typeof value.ndvi_current !== "number" ||
+    typeof value.ndvi_delta !== "number"
+  ) {
+    return null;
+  }
+
+  const cachedSector = liveFeatureById.get(value.id);
+  const coordsArray = Array.isArray(value.coordinates) ? value.coordinates : null;
+  const lat =
+    coordsArray && typeof coordsArray[0] === "number"
+      ? coordsArray[0]
+      : cachedSector?.properties.center[0] ?? 0;
+  const lon =
+    coordsArray && typeof coordsArray[1] === "number"
+      ? coordsArray[1]
+      : cachedSector?.properties.center[1] ?? 0;
+
+  const bboxArr =
+    Array.isArray(value.bbox) && value.bbox.length === 4
+      ? (value.bbox as [number, number, number, number])
+      : ([lon - 0.12, lat - 0.09, lon + 0.12, lat + 0.09] as [
+          number,
+          number,
+          number,
+          number,
+        ]);
+
+  const geometry: Polygon = cachedSector?.geometry ?? {
+    type: "Polygon",
+    coordinates: [
+      [
+        [bboxArr[0], bboxArr[1]],
+        [bboxArr[2], bboxArr[1]],
+        [bboxArr[2], bboxArr[3]],
+        [bboxArr[0], bboxArr[3]],
+        [bboxArr[0], bboxArr[1]],
+      ],
+    ],
+  };
+
+  const severity = isSeverity(value.severity)
+    ? value.severity
+    : value.ndvi_delta <= -0.15
+      ? "critical"
+      : value.ndvi_delta <= -0.05
+        ? "warning"
+        : "healthy";
+  const areaLossHa =
+    typeof value.area_loss_ha === "number" ? value.area_loss_ha : 0;
+  const unetConfidence =
+    typeof value.unet_confidence === "number" ? value.unet_confidence : 0.88;
+  const primaryDriver =
+    typeof value.primary_driver === "string"
+      ? value.primary_driver
+      : cachedSector?.properties.byTimeframe["2026"].primaryDriver ??
+        "Multispectral disturbance tracking";
+  const recommendedIntervention =
+    typeof value.recommended_intervention === "string"
+      ? value.recommended_intervention
+      : "Continue Sentinel-2 monitoring and local verification.";
+  const beforeLabel =
+    typeof value.before_label === "string" ? value.before_label : "2024 Baseline";
+  const afterLabel =
+    typeof value.after_label === "string" ? value.after_label : "2026 Current";
+  const beforeImageUrl = resolveApiUrl(value.before_image_url);
+  const afterImageUrl = resolveApiUrl(value.after_image_url);
+  const unetMaskUrl = resolveApiUrl(value.unet_mask_url);
+  const areaHa = cachedSector?.properties.areaHa ?? 45000;
+  const canopyCoverPct =
+    cachedSector?.properties.byTimeframe["2026"].canopyCoverPct ??
+    Number(Math.max(0, Math.min(100, 100 - (areaLossHa / areaHa) * 100)).toFixed(1));
+  const detectedDate =
+    cachedSector?.properties.byTimeframe["2026"].detectedDate ?? "2026-11-24";
+
+  const sector: ForestSectorFeature = {
+    type: "Feature",
+    geometry,
+    properties: {
+      id: value.id,
+      name: value.name,
+      watershed: cachedSector?.properties.watershed ?? "Monitored Basin",
+      coordinatesLabel: formatCoordinatesLabel(lat, lon),
+      center: [lat, lon],
+      areaHa,
+      beforeLabel,
+      afterLabel,
+      beforeImageUrl,
+      afterImageUrl,
+      byTimeframe: {
+        "2024": cachedSector?.properties.byTimeframe["2024"] ?? {
+          status: value.ndvi_baseline >= 0.7 ? "healthy" : "warning",
+          estimatedLossHa: Math.round(areaLossHa * 0.45),
+          canopyCoverPct: Math.min(99.5, canopyCoverPct + 6),
+          ndviMean: value.ndvi_baseline,
+          ndviBaseline: value.ndvi_baseline,
+          ndviCurrent: value.ndvi_baseline,
+          ndviDelta: 0,
+          unetConfidence,
+          primaryDriver: "2024 dry-season baseline pass",
+          recommendedIntervention,
+          detectedDate: "2024-08-15",
+        },
+        "2026": {
+          status: severity,
+          estimatedLossHa: areaLossHa,
+          canopyCoverPct,
+          ndviMean: value.ndvi_current,
+          ndviBaseline: value.ndvi_baseline,
+          ndviCurrent: value.ndvi_current,
+          ndviDelta: value.ndvi_delta,
+          unetConfidence,
+          unetMaskUrl,
+          primaryDriver,
+          recommendedIntervention,
+          detectedDate,
+        },
+      },
+    },
+  };
+
+  return {
+    sector,
+    imagery: {
+      sceneId: `S2L2A_${value.id.replace(/-/g, "")}`,
+      acquiredAt: detectedDate,
+      cloudCoverPct: 4.2,
+      unetModelVersion: "bhoomi-unet-v2.4",
+      maskConfidencePct: Math.round(unetConfidence * 1000) / 10,
+      unetMaskUrl,
+      unetConfidence,
+      ndviBaseline: value.ndvi_baseline,
+      ndviCurrent: value.ndvi_current,
+      ndviDelta: value.ndvi_delta,
+      beforeLabel,
+      afterLabel,
+      beforeImageUrl,
+      afterImageUrl,
+    },
+  };
 }
 
 async function fetchJsonWithFallback<T>(
@@ -187,6 +629,11 @@ async function fetchJsonWithFallback<T>(
   options?.signal?.addEventListener("abort", onExternalAbort, { once: true });
 
   const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+  const slowTimerId = window.setTimeout(() => {
+    if (currentWakeStatus === "idle") {
+      setWakeStatus("waking");
+    }
+  }, SLOW_WAKE_THRESHOLD_MS);
 
   try {
     const url = `${getApiBaseUrl()}${path}`;
@@ -206,14 +653,19 @@ async function fetchJsonWithFallback<T>(
       return { data: fallback(), source: "fallback" };
     }
 
+    setWakeStatus("online");
     return { data: parsed, source: "api" };
   } catch (error) {
     if (options?.signal?.aborted) {
       throw error;
     }
+    if (currentWakeStatus !== "online") {
+      setWakeStatus("offline");
+    }
     return { data: fallback(), source: "fallback" };
   } finally {
     window.clearTimeout(timeoutId);
+    window.clearTimeout(slowTimerId);
     options?.signal?.removeEventListener("abort", onExternalAbort);
   }
 }
@@ -223,7 +675,7 @@ export async function fetchMetrics(
 ): Promise<ApiResult<OverviewMetricsPayload>> {
   return fetchJsonWithFallback(
     "/api/v1/metrics",
-    (payload) => (isOverviewMetricsPayload(payload) ? payload : null),
+    normalizeOverviewMetricsPayload,
     () => OVERVIEW_METRICS_FIXTURE,
     options,
   );
@@ -238,7 +690,7 @@ export async function fetchAlertsGeoJson(
 
   return fetchJsonWithFallback(
     `/api/v1/alerts/geojson${query}`,
-    (payload) => (isAlertsGeoJsonCollection(payload) ? payload : null),
+    normalizeAlertsGeoJson,
     () => FOREST_SECTORS_COLLECTION,
     options,
   );
@@ -280,6 +732,9 @@ export async function fetchRegionById(
     `/api/v1/regions/${encodedId}`,
     normalizeRegionDetail,
     () => buildFallbackRegionDetail(id, options?.timeframe ?? "2026"),
-    options,
+    {
+      ...options,
+      timeoutMs: options?.timeoutMs ?? DEFAULT_REGION_TIMEOUT_MS,
+    },
   );
 }

@@ -13,6 +13,17 @@ dist-ssr
 .env
 *.local
 
+# Python / FastAPI backend
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+backend/.venv/
+backend/venv/
+backend/.env
+.pytest_cache/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

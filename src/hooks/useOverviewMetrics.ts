@@ -9,11 +9,16 @@ import type {
 } from "@/data/overviewMetrics";
 import {
   fetchMetrics,
+  getBackendWakeStatus,
+  subscribeBackendWakeStatus,
+  wakeBackend,
   type ApiDataSource,
   type ApiResult,
+  type BackendWakeStatus,
 } from "@/services/bhoomiApi";
 
 export type {
+  BackendWakeStatus,
   BiomeStatusSummary,
   OverviewHeroSummary,
   OverviewKpiId,
@@ -26,6 +31,7 @@ export interface UseOverviewMetricsResult {
   readonly data: OverviewMetricsPayload | null;
   readonly isLoading: boolean;
   readonly source: ApiDataSource;
+  readonly backendStatus: BackendWakeStatus;
   readonly replay: () => void;
 }
 
@@ -70,7 +76,18 @@ export function useOverviewMetrics(
   const [data, setData] = useState<OverviewMetricsPayload | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(enabled);
   const [source, setSource] = useState<ApiDataSource>("fallback");
+  const [backendStatus, setBackendStatus] = useState<BackendWakeStatus>(() =>
+    getBackendWakeStatus(),
+  );
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!enabled) return;
+    setBackendStatus(getBackendWakeStatus());
+    const unsubscribe = subscribeBackendWakeStatus(setBackendStatus);
+    void wakeBackend();
+    return unsubscribe;
+  }, [enabled]);
 
   const replay = useCallback(() => {
     abortRef.current?.abort();
@@ -136,6 +153,7 @@ export function useOverviewMetrics(
     data,
     isLoading,
     source,
+    backendStatus,
     replay,
   };
 }

@@ -9,7 +9,6 @@ import {
 } from "react";
 import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { OverviewHeader } from "@/components/dashboard/OverviewHeader";
-import { AfforestationHub } from "@/components/education/AfforestationHub";
 import { Navbar, type BhoomiNavSection } from "@/components/layout/Navbar";
 import { RegionInspector } from "@/components/map/RegionInspector";
 import {
@@ -33,6 +32,12 @@ const LazyDeforestationMap = lazy(() =>
   })),
 );
 
+const LazyAfforestationHub = lazy(() =>
+  import("@/components/education/AfforestationHub").then((module) => ({
+    default: module.AfforestationHub,
+  })),
+);
+
 const INSPECTOR_REVEAL_DELAY_MS = 420;
 const INITIAL_SECTOR_ID = FOREST_SECTORS[1].properties.id;
 const INITIAL_DETAIL = buildFallbackRegionDetail(INITIAL_SECTOR_ID, "2026");
@@ -42,6 +47,26 @@ function MapFallbackSkeleton() {
     <div className="h-[440px] w-full rounded-3xl border border-border-button-default bg-background-primary-default p-4 shadow-card lg:h-full lg:min-h-[720px]">
       <Skeleton shape="rect" className="size-full rounded-2xl" />
     </div>
+  );
+}
+
+function AfforestationHubFallbackSkeleton() {
+  return (
+    <section
+      aria-label="Loading prevention and afforestation hub"
+      className="flex flex-col gap-6"
+    >
+      <div className="flex flex-col gap-2">
+        <Skeleton shape="text" className="h-4 w-52" />
+        <Skeleton shape="text" className="h-8 w-80" />
+      </div>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <Skeleton shape="rect" className="h-[220px] w-full rounded-3xl" />
+        <Skeleton shape="rect" className="h-[220px] w-full rounded-3xl" />
+        <Skeleton shape="rect" className="h-[220px] w-full rounded-3xl" />
+      </div>
+      <Skeleton shape="rect" className="h-[280px] w-full rounded-3xl" />
+    </section>
   );
 }
 
@@ -61,35 +86,13 @@ export function Dashboard() {
   >(INITIAL_DETAIL.imagery);
 
   const [timeframe, setTimeframe] = useState<MapTimeframe>("2026");
-  const [baseLayer, setBaseLayer] = useState<MapBaseLayer>("true-color");
+  const [baseLayer, setBaseLayer] = useState<MapBaseLayer>("ndvi");
   const [showAlertPolygons, setShowAlertPolygons] = useState<boolean>(true);
   const [isInspecting, setIsInspecting] = useState<boolean>(false);
 
   const inspectorAbortRef = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-
-    void (async () => {
-      try {
-        const result = await fetchAlertsGeoJson({
-          timeframe,
-          signal: controller.signal,
-        });
-        if (!controller.signal.aborted) {
-          setSectors(result.data.features);
-        }
-      } catch (error) {
-        if (error instanceof DOMException && error.name === "AbortError") {
-          return;
-        }
-      }
-    })();
-
-    return () => {
-      controller.abort();
-    };
-  }, [timeframe]);
+  const selectedSectorIdRef = useRef<string>(selectedSectorId);
+  selectedSectorIdRef.current = selectedSectorId;
 
   const loadRegionDetails = useCallback(
     (
@@ -143,6 +146,47 @@ export function Dashboard() {
   );
 
   useEffect(() => {
+    const controller = new AbortController();
+
+    void (async () => {
+      try {
+        const result = await fetchAlertsGeoJson({
+          timeframe,
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted) {
+          setSectors(result.data.features);
+          if (result.source === "api" && result.data.features.length > 0) {
+            const exists = result.data.features.some(
+              (feature) =>
+                feature.properties.id === selectedSectorIdRef.current,
+            );
+            const targetId = exists
+              ? selectedSectorIdRef.current
+              : (
+                  result.data.features.find(
+                    (feature) => feature.properties.id === "SEC-AMZ-RON",
+                  ) ?? result.data.features[0]
+                ).properties.id;
+            if (!exists) {
+              setSelectedSectorId(targetId);
+            }
+            loadRegionDetails(targetId, 0, timeframe);
+          }
+        }
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") {
+          return;
+        }
+      }
+    })();
+
+    return () => {
+      controller.abort();
+    };
+  }, [loadRegionDetails, timeframe]);
+
+  useEffect(() => {
     return () => {
       inspectorAbortRef.current?.abort();
     };
@@ -179,6 +223,10 @@ export function Dashboard() {
     metrics.replay();
     loadRegionDetails(selectedSectorId, 900, timeframe);
   }, [loadRegionDetails, metrics, selectedSectorId, timeframe]);
+
+  const handleToggleAlertPolygons = useCallback(() => {
+    setShowAlertPolygons((prev) => !prev);
+  }, []);
 
   const activeSector = useMemo(
     () =>
@@ -228,9 +276,7 @@ export function Dashboard() {
                   baseLayer={baseLayer}
                   onBaseLayerChange={setBaseLayer}
                   showAlertPolygons={showAlertPolygons}
-                  onToggleAlertPolygons={() =>
-                    setShowAlertPolygons((prev) => !prev)
-                  }
+                  onToggleAlertPolygons={handleToggleAlertPolygons}
                 />
               </Suspense>
             </ErrorBoundary>
@@ -263,7 +309,9 @@ export function Dashboard() {
           title="Afforestation Hub Unavailable"
           description="Could not render prevention blueprints and the reforestation impact estimator."
         >
-          <AfforestationHub isLoading={metrics.isLoading} />
+          <Suspense fallback={<AfforestationHubFallbackSkeleton />}>
+            <LazyAfforestationHub isLoading={metrics.isLoading} />
+          </Suspense>
         </ErrorBoundary>
       </main>
     </div>

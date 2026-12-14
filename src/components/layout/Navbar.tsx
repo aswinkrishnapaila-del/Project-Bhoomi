@@ -1,5 +1,4 @@
 import type { MouseEvent } from "react";
-import { Glass, type GlassOptics } from "@samasante/liquid-glass";
 import { RiLeafLine, RiRefreshLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import { cx } from "@/utils/cx";
@@ -24,18 +23,6 @@ const NAV_ITEMS: readonly NavItem[] = [
   },
   { id: "open-data", label: "Open Data", href: "#open-data" },
 ];
-
-const NAVBAR_OPTICS: Partial<GlassOptics> = {
-  strength: 0.04,
-  depth: 0.4,
-  curvature: 0.25,
-  dispersion: 0.2,
-  frost: 3,
-  brightness: -0.08,
-  sheen: 0.24,
-  glow: 0.08,
-  specular: 0.75,
-};
 
 export interface NavbarProps {
   activeSection?: BhoomiNavSection;
@@ -68,11 +55,7 @@ export function Navbar({
         className,
       )}
     >
-      <Glass
-        optics={NAVBAR_OPTICS}
-        style={{ display: "block" }}
-        className="pointer-events-auto w-full rounded-2xl border border-mineral-border bg-glass-surface px-3 py-2 shadow-sidebar"
-      >
+      <div className="bhoomi-glass-lite pointer-events-auto w-full rounded-2xl border border-mineral-border px-3 py-2 shadow-sidebar">
         <div className="relative flex flex-wrap items-center justify-between gap-3">
           <a
             href="#live-monitor"
@@ -130,7 +113,7 @@ export function Navbar({
             Replay Reveal
           </Button>
         </div>
-      </Glass>
+      </div>
     </div>
   );
 }

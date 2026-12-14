@@ -151,9 +151,9 @@
   --scale-tiny: 0.995;
 
   /* Blur */
-  --blur-small: 1.5px;
-  --blur-medium: 2.5px;
-  --blur-large: 6px;
+  --blur-small: 0px;
+  --blur-medium: 2px;
+  --blur-large: 4px;
 
   /* `.t-skel` Skeleton loader and reveal tokens */
   --pulse-dur: 1200ms;
@@ -164,6 +164,19 @@
   --reveal-ease: var(--ease-smooth-out);
 }
 
+/* Lightweight semi-transparent glass surface (no SVG displacement filter) */
+.bhoomi-glass-lite {
+  background: rgba(18, 28, 24, 0.88);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+/* Solid/high-opacity mineral surface for map overlays (zero backdrop-filter readbacks) */
+.bhoomi-map-overlay {
+  background: rgba(18, 28, 24, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 /* ── Leaflet Map Theme Integration ───────────────────────────────────────── */
 .leaflet-container {
   background-color: var(--bhoomi-surface-ground);
@@ -171,26 +184,33 @@
   color: var(--bhoomi-text-primary);
 }
 
-.bhoomi-tiles-true-color {
-  filter: brightness(0.84) contrast(1.06) saturate(0.95);
-}
-
-.bhoomi-tiles-ndvi {
-  filter: hue-rotate(48deg) saturate(1.85) contrast(1.18) brightness(0.76);
-}
-
 .leaflet-control-zoom.leaflet-bar {
-  border: 1px solid var(--bhoomi-border-mineral) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
   border-radius: 12px !important;
   overflow: hidden;
   box-shadow: var(--shadow-dropdown) !important;
 }
 
 .leaflet-control-zoom.leaflet-bar a {
-  background-color: var(--bhoomi-glass-surface) !important;
-  backdrop-filter: blur(12px);
+  background-color: rgba(18, 28, 24, 0.94) !important;
   color: var(--bhoomi-text-primary) !important;
-  border-bottom-color: var(--bhoomi-border-mineral) !important;
+  border-bottom-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  .dark {
+    --bhoomi-glass-surface: var(--bhoomi-surface-card);
+  }
+
+  .bhoomi-glass-lite,
+  .bhoomi-map-overlay,
+  .leaflet-control-zoom.leaflet-bar a,
+  .cmp-tag {
+    background: var(--bhoomi-surface-card) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
 }
 
 .leaflet-control-zoom.leaflet-bar a:hover {

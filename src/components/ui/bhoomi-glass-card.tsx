@@ -1,19 +1,6 @@
-import type { ReactNode } from "react";
-import { Glass, type GlassOptics, type GlassProps } from "@samasante/liquid-glass";
+import type { HTMLAttributes, ReactNode } from "react";
 import { cx } from "@/utils/cx";
 import { SkeletonReveal } from "./skeleton-reveal";
-
-const DEFAULT_BHOOMI_OPTICS: Partial<GlassOptics> = {
-  strength: 0.04,
-  depth: 0.45,
-  curvature: 0.3,
-  dispersion: 0.25,
-  frost: 2,
-  brightness: -0.06,
-  sheen: 0.24,
-  glow: 0.08,
-  specular: 0.75,
-};
 
 const DEFAULT_SKELETON = (
   <div className="flex flex-col gap-2.5" aria-hidden="true">
@@ -24,7 +11,7 @@ const DEFAULT_SKELETON = (
 );
 
 export interface BhoomiGlassCardProps
-  extends Omit<GlassProps, "children" | "title"> {
+  extends Omit<HTMLAttributes<HTMLDivElement>, "children" | "title"> {
   /** Async loading state forwarded to `<SkeletonReveal />`. */
   isLoading?: boolean;
   /** Custom skeleton matching the card's resolved content geometry. */
@@ -37,16 +24,16 @@ export interface BhoomiGlassCardProps
   headerAction?: ReactNode;
   /** Dense analytical content rendered inside the crisp BoardUI surface. */
   children: ReactNode;
-  /** Classes applied to the outer `<Glass>` card shell. */
+  /** Classes applied to the outer card shell. */
   className?: string;
   /** Classes applied to the inner high-contrast BoardUI data surface. */
   surfaceClassName?: string;
 }
 
 /**
- * Elevated liquid-glass container for Project Bhoomi analytical surfaces.
- * Uses `@samasante/liquid-glass` for the translucent rim/frost frame and a solid
- * high-contrast BoardUI surface inside so dense metrics and labels stay sharp.
+ * Elevated translucent container for Project Bhoomi analytical surfaces.
+ * Uses a lightweight semi-transparent CSS surface with a crisp mineral border
+ * and a solid high-contrast BoardUI surface inside so dense metrics stay sharp.
  */
 export function BhoomiGlassCard({
   isLoading = false,
@@ -55,21 +42,17 @@ export function BhoomiGlassCard({
   subtitle,
   headerAction,
   children,
-  optics,
-  style,
   className,
   surfaceClassName,
-  ...glassProps
+  ...divProps
 }: BhoomiGlassCardProps) {
   const hasHeader = Boolean(title || subtitle || headerAction);
 
   return (
-    <Glass
-      {...glassProps}
-      optics={optics ? { ...DEFAULT_BHOOMI_OPTICS, ...optics } : DEFAULT_BHOOMI_OPTICS}
-      style={{ display: "block", ...style }}
+    <div
+      {...divProps}
       className={cx(
-        "w-full rounded-3xl border border-mineral-border bg-glass-surface p-2 text-start shadow-card",
+        "bhoomi-glass-lite w-full rounded-3xl border border-mineral-border p-2 text-start shadow-card",
         className,
       )}
     >
@@ -99,6 +82,6 @@ export function BhoomiGlassCard({
           </SkeletonReveal>
         </div>
       </div>
-    </Glass>
+    </div>
   );
 }

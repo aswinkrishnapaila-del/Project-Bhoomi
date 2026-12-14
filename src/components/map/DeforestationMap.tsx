@@ -1,6 +1,6 @@
-import { useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import type { Feature, FeatureCollection, Geometry, Polygon } from "geojson";
-import type { Layer, PathOptions } from "leaflet";
+import L, { type Layer, type PolylineOptions } from "leaflet";
 import {
   GeoJSON,
   MapContainer,
@@ -9,7 +9,6 @@ import {
   Tooltip as LeafletTooltip,
   ZoomControl,
 } from "react-leaflet";
-import { Glass, type GlassOptics } from "@samasante/liquid-glass";
 import { RiCalendarLine, RiStackLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import {
@@ -36,22 +35,27 @@ const STATUS_HEX: Record<SectorStatus, string> = {
   critical: "#ef4444",
 };
 
-const MAP_CONTROLS_OPTICS: Partial<GlassOptics> = {
-  strength: 0.04,
-  depth: 0.4,
-  curvature: 0.25,
-  dispersion: 0.2,
-  frost: 3,
-  brightness: -0.08,
-  sheen: 0.24,
-  glow: 0.08,
-  specular: 0.75,
-};
+const DARK_TERRAIN_TILE_URL =
+  "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+const DARK_TERRAIN_ATTRIBUTION =
+  "&copy; OpenStreetMap contributors &copy; CARTO";
 
 const SATELLITE_TILE_URL =
   "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 const SATELLITE_ATTRIBUTION =
   "Imagery &copy; Esri, Maxar, Earthstar Geographics";
+
+const sectorDatasetIds = new WeakMap<readonly ForestSectorFeature[], number>();
+let nextDatasetId = 1;
+
+function getDatasetId(sectors: readonly ForestSectorFeature[]): number {
+  let id = sectorDatasetIds.get(sectors);
+  if (id === undefined) {
+    id = nextDatasetId++;
+    sectorDatasetIds.set(sectors, id);
+  }
+  return id;
+}
 
 export interface DeforestationMapProps {
   sectors: readonly ForestSectorFeature[];
@@ -66,7 +70,7 @@ export interface DeforestationMapProps {
   className?: string;
 }
 
-export function DeforestationMap({
+export const DeforestationMap = memo(function DeforestationMap({
   sectors,
   selectedSectorId,
   onSelectSector,
@@ -78,6 +82,8 @@ export function DeforestationMap({
   onToggleAlertPolygons,
   className,
 }: DeforestationMapProps) {
+  const canvasRenderer = useMemo(() => L.canvas({ padding: 0.5 }), []);
+
   const visibleCollection: FeatureCollection<Polygon, ForestSectorProperties> =
     useMemo(() => {
       const features = showAlertPolygons
@@ -92,6 +98,8 @@ export function DeforestationMap({
       };
     }, [sectors, showAlertPolygons, timeframe]);
 
+  const geoJsonKey = `${getDatasetId(sectors)}-${timeframe}-${String(showAlertPolygons)}`;
+
   const selectedSector = useMemo(
     () =>
       sectors.find((feature) => feature.properties.id === selectedSectorId) ??
@@ -99,54 +107,61 @@ export function DeforestationMap({
     [sectors, selectedSectorId],
   );
 
-  const styleFeature = (
-    feature?: Feature<Geometry, ForestSectorProperties>,
-  ): PathOptions => {
-    if (!feature?.properties) return {};
-    const snapshot = feature.properties.byTimeframe[timeframe];
-    const strokeHex = STATUS_HEX[snapshot.status];
-    const isSelected = feature.properties.id === selectedSectorId;
-    const baseOpacity = baseLayer === "ndvi" ? 0.42 : 0.24;
+  const styleFeature = useCallback(
+    (feature?: Feature<Geometry, ForestSectorProperties>): PolylineOptions => {
+      if (!feature?.properties) return {};
+      const snapshot = feature.properties.byTimeframe[timeframe];
+      const strokeHex = STATUS_HEX[snapshot.status];
+      const isSelected = feature.properties.id === selectedSectorId;
+      const baseOpacity = baseLayer === "ndvi" ? 0.4 : 0.24;
 
-    return {
-      color: isSelected ? "#f2f6f4" : strokeHex,
-      weight: isSelected ? 2.5 : 1.75,
-      opacity: isSelected ? 0.95 : 0.85,
-      fillColor: strokeHex,
-      fillOpacity: isSelected ? baseOpacity + 0.16 : baseOpacity,
-      dashArray: snapshot.status === "critical" && !isSelected ? "6 4" : undefined,
-    };
-  };
+      return {
+        renderer: canvasRenderer,
+        smoothFactor: 1.5,
+        color: isSelected ? "#f2f6f4" : strokeHex,
+        weight: isSelected ? 2.5 : 1.75,
+        opacity: isSelected ? 0.95 : 0.85,
+        fillColor: strokeHex,
+        fillOpacity: isSelected ? baseOpacity + 0.16 : baseOpacity,
+        dashArray:
+          snapshot.status === "critical" && !isSelected ? "6 4" : undefined,
+      };
+    },
+    [baseLayer, canvasRenderer, selectedSectorId, timeframe],
+  );
 
-  const handleEachFeature = (
-    feature: Feature<Geometry, ForestSectorProperties>,
-    layer: Layer,
-  ) => {
-    if (!feature.properties) return;
-    const { id, name, byTimeframe } = feature.properties;
-    const snapshot = byTimeframe[timeframe];
+  const handleEachFeature = useCallback(
+    (feature: Feature<Geometry, ForestSectorProperties>, layer: Layer) => {
+      if (!feature.properties) return;
+      const { id, name, byTimeframe } = feature.properties;
+      const snapshot = byTimeframe[timeframe];
 
-    layer.bindTooltip(
-      `${name} (${snapshot.canopyCoverPct.toFixed(1)}% canopy)`,
-      {
-        direction: "top",
-        sticky: true,
-      },
-    );
+      layer.bindTooltip(
+        `${name} (${snapshot.canopyCoverPct.toFixed(1)}% canopy)`,
+        {
+          direction: "top",
+          sticky: true,
+        },
+      );
 
-    layer.on({
-      click: () => onSelectSector(id),
-    });
-  };
+      layer.on({
+        click: () => onSelectSector(id),
+      });
+    },
+    [onSelectSector, timeframe],
+  );
+
+  const isSatellite = baseLayer === "true-color";
 
   return (
     <div
+      style={{ contain: "layout paint" }}
       className={cx(
         "relative h-[440px] w-full overflow-hidden rounded-3xl border border-border-button-default bg-background-primary-default shadow-card lg:h-full lg:min-h-[720px]",
         className,
       )}
     >
-      {/* Floating top-left @samasante/liquid-glass control bar */}
+      {/* Floating top-left solid/high-opacity mineral control bar (no backdrop-filter) */}
       <div
         className="pointer-events-none absolute top-3 start-3 z-[1000] max-w-[calc(100%-1.5rem)]"
         onPointerDown={(event) => event.stopPropagation()}
@@ -154,11 +169,7 @@ export function DeforestationMap({
         onDoubleClick={(event) => event.stopPropagation()}
         onWheel={(event) => event.stopPropagation()}
       >
-        <Glass
-          optics={MAP_CONTROLS_OPTICS}
-          style={{ display: "block" }}
-          className="pointer-events-auto rounded-2xl border border-mineral-border bg-glass-surface p-2 shadow-sidebar"
-        >
+        <div className="bhoomi-map-overlay pointer-events-auto rounded-2xl p-2 shadow-sidebar">
           <div className="relative flex flex-wrap items-center gap-2">
             <div className="flex max-w-full items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <RiStackLine
@@ -175,11 +186,11 @@ export function DeforestationMap({
                   }
                 }}
               >
-                <SegmentedControlItem id="true-color">
-                  True Color
-                </SegmentedControlItem>
                 <SegmentedControlItem id="ndvi">
-                  NDVI Vegetation Health
+                  Dark Terrain (NDVI)
+                </SegmentedControlItem>
+                <SegmentedControlItem id="true-color">
+                  True Color Satellite
                 </SegmentedControlItem>
               </SegmentedControl>
             </div>
@@ -224,7 +235,7 @@ export function DeforestationMap({
               </SegmentedControl>
             </div>
           </div>
-        </Glass>
+        </div>
       </div>
 
       {/* Compact legend at bottom-left (leaves room for bottom-right zoom controls) */}
@@ -233,11 +244,7 @@ export function DeforestationMap({
         onPointerDown={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <Glass
-          optics={MAP_CONTROLS_OPTICS}
-          style={{ display: "block" }}
-          className="pointer-events-auto rounded-xl border border-mineral-border bg-glass-surface px-3 py-1.5 shadow-dropdown"
-        >
+        <div className="bhoomi-map-overlay pointer-events-auto rounded-xl px-3 py-1.5 shadow-dropdown">
           <div className="relative flex flex-wrap items-center gap-3 text-caption-1-medium text-text-secondary">
             <span className="inline-flex items-center gap-1.5">
               <span className="size-2 rounded-full bg-canopy" aria-hidden />
@@ -259,7 +266,7 @@ export function DeforestationMap({
             </span>
             <span className="text-text-tertiary">· 2024 vs. 2026</span>
           </div>
-        </Glass>
+        </div>
       </div>
 
       <div dir="ltr" className="size-full">
@@ -267,22 +274,25 @@ export function DeforestationMap({
           center={[MAP_INITIAL_CENTER[0], MAP_INITIAL_CENTER[1]]}
           zoom={MAP_INITIAL_ZOOM}
           zoomControl={false}
+          preferCanvas={true}
           scrollWheelZoom
           className="size-full"
         >
           <TileLayer
             key={baseLayer}
-            url={SATELLITE_TILE_URL}
-            attribution={SATELLITE_ATTRIBUTION}
-            className={
-              baseLayer === "ndvi"
-                ? "bhoomi-tiles-ndvi"
-                : "bhoomi-tiles-true-color"
+            url={isSatellite ? SATELLITE_TILE_URL : DARK_TERRAIN_TILE_URL}
+            attribution={
+              isSatellite ? SATELLITE_ATTRIBUTION : DARK_TERRAIN_ATTRIBUTION
             }
+            subdomains={isSatellite ? "abc" : "abcd"}
+            updateWhenIdle={true}
+            updateWhenZooming={false}
+            keepBuffer={4}
+            detectRetina={false}
           />
           <ZoomControl position="bottomright" />
           <GeoJSON
-            key={`${timeframe}-${baseLayer}-${String(showAlertPolygons)}-${selectedSectorId ?? "none"}`}
+            key={geoJsonKey}
             data={visibleCollection}
             style={styleFeature}
             onEachFeature={handleEachFeature}
@@ -303,4 +313,4 @@ export function DeforestationMap({
       </div>
     </div>
   );
-}
+});

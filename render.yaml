@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: project-bhoomi-api
+    runtime: docker
+    plan: free
+    region: oregon
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: ALLOWED_ORIGINS
+        value: https://project-bhoomi.aswinkrishna-paila.workers.dev,http://localhost:5173,http://127.0.0.1:5173
+      - key: STAC_API_URL
+        value: https://earth-search.aws.element84.com/v1
+      - key: UNET_MODEL_PATH
+        value: ./models/bhoomi_unet.onnx
+      - key: CACHE_TTL_SECONDS
+        value: "21600"

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   RiAlertLine,
   RiMapPinLine,
@@ -403,6 +403,84 @@ export function RegionInspector({
   const spanStartPct = Math.min(baselinePct, currentPct);
   const spanWidthPct = Math.max(2, Math.abs(currentPct - baselinePct));
 
+  const beforeNode = useMemo(() => {
+    if (!sector || !snapshot) return null;
+    if (beforeImageUrl && afterImageUrl) {
+      return (
+        <img
+          className="cmp-img"
+          src={beforeImageUrl}
+          alt={`${sector.properties.name} ${beforeLabel}`}
+          draggable={false}
+        />
+      );
+    }
+    return (
+      <SatelliteTerrainScene
+        variant="before"
+        sectorId={sector.properties.id}
+        sectorName={sector.properties.name}
+        status={snapshot.status}
+        canopyCoverPct={sector.properties.byTimeframe["2024"].canopyCoverPct}
+      />
+    );
+  }, [afterImageUrl, beforeImageUrl, beforeLabel, sector, snapshot]);
+
+  const afterNode = useMemo(() => {
+    if (!sector || !snapshot) return null;
+    return (
+      <div className="relative size-full">
+        {beforeImageUrl && afterImageUrl ? (
+          <img
+            className="cmp-img"
+            src={afterImageUrl}
+            alt={`${sector.properties.name} ${afterLabel}`}
+            draggable={false}
+          />
+        ) : (
+          <SatelliteTerrainScene
+            variant="after"
+            sectorId={sector.properties.id}
+            sectorName={sector.properties.name}
+            status={snapshot.status}
+            canopyCoverPct={snapshot.canopyCoverPct}
+          />
+        )}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            opacity: showUnetMask ? maskOpacity / 100 : 0,
+            transition: "opacity 160ms ease",
+          }}
+        >
+          {unetMaskUrl ? (
+            <img
+              className="cmp-img"
+              src={unetMaskUrl}
+              alt=""
+              draggable={false}
+            />
+          ) : (
+            <UnetMaskOverlay
+              sectorId={sector.properties.id}
+              status={snapshot.status}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }, [
+    afterImageUrl,
+    afterLabel,
+    beforeImageUrl,
+    maskOpacity,
+    sector,
+    showUnetMask,
+    snapshot,
+    unetMaskUrl,
+  ]);
+
   return (
     <aside
       aria-label="Sector inspection details"
@@ -446,68 +524,8 @@ export function RegionInspector({
                 h={compareHeight}
                 corner={14}
                 tags={[beforeLabel, afterLabel]}
-                before={
-                  beforeImageUrl && afterImageUrl ? (
-                    <img
-                      className="cmp-img"
-                      src={beforeImageUrl}
-                      alt={`${sector.properties.name} ${beforeLabel}`}
-                      draggable={false}
-                    />
-                  ) : (
-                    <SatelliteTerrainScene
-                      variant="before"
-                      sectorId={sector.properties.id}
-                      sectorName={sector.properties.name}
-                      status={snapshot.status}
-                      canopyCoverPct={
-                        sector.properties.byTimeframe["2024"].canopyCoverPct
-                      }
-                    />
-                  )
-                }
-                after={
-                  <div className="relative size-full">
-                    {beforeImageUrl && afterImageUrl ? (
-                      <img
-                        className="cmp-img"
-                        src={afterImageUrl}
-                        alt={`${sector.properties.name} ${afterLabel}`}
-                        draggable={false}
-                      />
-                    ) : (
-                      <SatelliteTerrainScene
-                        variant="after"
-                        sectorId={sector.properties.id}
-                        sectorName={sector.properties.name}
-                        status={snapshot.status}
-                        canopyCoverPct={snapshot.canopyCoverPct}
-                      />
-                    )}
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-0"
-                      style={{
-                        opacity: showUnetMask ? maskOpacity / 100 : 0,
-                        transition: "opacity 160ms ease",
-                      }}
-                    >
-                      {unetMaskUrl ? (
-                        <img
-                          className="cmp-img"
-                          src={unetMaskUrl}
-                          alt=""
-                          draggable={false}
-                        />
-                      ) : (
-                        <UnetMaskOverlay
-                          sectorId={sector.properties.id}
-                          status={snapshot.status}
-                        />
-                      )}
-                    </div>
-                  </div>
-                }
+                before={beforeNode}
+                after={afterNode}
               />
             </div>
 
