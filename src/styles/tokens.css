@@ -1,0 +1,328 @@
+/* ---------------------------------------------------------------------------
+ * Project Bhoomi — Design System Tokens & Motion Overrides
+ *
+ * 1. Grounded earth-and-canopy palette layered over BoardUI's semantic tokens.
+ * 2. Smooth, low-bounce transitions.dev token overrides for analytical cards.
+ * ------------------------------------------------------------------------- */
+
+@theme inline {
+  --color-canopy: var(--bhoomi-canopy);
+  --color-canopy-subtle: var(--bhoomi-canopy-subtle);
+  --color-alert-warning: var(--bhoomi-alert-warning);
+  --color-alert-warning-subtle: var(--bhoomi-alert-warning-subtle);
+  --color-alert-critical: var(--bhoomi-alert-critical);
+  --color-alert-critical-subtle: var(--bhoomi-alert-critical-subtle);
+  --color-glass-surface: var(--bhoomi-glass-surface);
+  --color-mineral-border: var(--bhoomi-border-mineral);
+  --color-mineral-border-strong: var(--bhoomi-border-mineral-strong);
+}
+
+:root,
+.dark {
+  color-scheme: dark;
+
+  /* ── Bhoomi Earth & Canopy Palette ─────────────────────────────────────── */
+  --bhoomi-surface-ground: #0b1210;
+  --bhoomi-surface-card: #121c18;
+  --bhoomi-surface-elevated: #182520;
+  --bhoomi-surface-hover: #1f2f29;
+  --bhoomi-glass-surface: rgb(18 28 24 / 0.72);
+
+  --bhoomi-text-primary: #f2f6f4;
+  --bhoomi-text-secondary: rgb(242 246 244 / 0.72);
+  --bhoomi-text-tertiary: rgb(242 246 244 / 0.5);
+
+  --bhoomi-border-mineral: rgb(242 246 244 / 0.11);
+  --bhoomi-border-mineral-strong: rgb(242 246 244 / 0.2);
+
+  --bhoomi-canopy: #10b981;
+  --bhoomi-canopy-subtle: rgb(16 185 129 / 0.14);
+  --bhoomi-alert-warning: #f59e0b;
+  --bhoomi-alert-warning-subtle: rgb(245 158 11 / 0.14);
+  --bhoomi-alert-critical: #ef4444;
+  --bhoomi-alert-critical-subtle: rgb(239 68 68 / 0.14);
+
+  /* ── BoardUI Semantic Token Overrides ──────────────────────────────────── */
+  --color-accent-50: #ecfdf5;
+  --color-accent-100: #d1fae5;
+  --color-accent-200: #a7f3d0;
+  --color-accent-300: #6ee7b7;
+  --color-accent-400: #34d399;
+  --color-accent-500: #10b981;
+  --color-accent-600: #059669;
+  --color-accent-700: #047857;
+  --color-accent-800: #065f46;
+  --color-accent-900: #064e3b;
+  --color-accent-950: #022c22;
+
+  --color-background-full: var(--bhoomi-surface-ground);
+  --color-background-primary-default: var(--bhoomi-surface-card);
+  --color-background-primary-hover: var(--bhoomi-surface-elevated);
+  --color-background-primary-active: var(--bhoomi-surface-hover);
+  --color-background-primary-disabled: var(--bhoomi-surface-card);
+  --color-background-inner-default: var(--bhoomi-surface-elevated);
+  --color-background-secondary-default: var(--bhoomi-surface-elevated);
+  --color-background-secondary-hover: var(--bhoomi-surface-hover);
+  --color-background-tertiary-default: var(--bhoomi-surface-hover);
+  --color-background-tertiary-hover: rgb(242 246 244 / 0.12);
+  --color-background-quaternary-default: rgb(242 246 244 / 0.14);
+  --color-background-quaternary-hover: rgb(242 246 244 / 0.22);
+
+  --color-foreground-full: var(--bhoomi-text-primary);
+  --color-foreground-icon-primary: var(--bhoomi-text-primary);
+  --color-foreground-icon-hover: #ffffff;
+  --color-foreground-icon-secondary: var(--bhoomi-text-secondary);
+  --color-foreground-icon-tertiary: var(--bhoomi-text-tertiary);
+  --color-foreground-icon-quaternary: rgb(242 246 244 / 0.32);
+  --color-foreground-icon-error: var(--bhoomi-alert-critical);
+
+  --color-text-primary: var(--bhoomi-text-primary);
+  --color-text-secondary: var(--bhoomi-text-secondary);
+  --color-text-tertiary: var(--bhoomi-text-tertiary);
+  --color-text-placeholder: var(--bhoomi-text-tertiary);
+  --color-text-disabled: rgb(242 246 244 / 0.28);
+  --color-text-error-primary: var(--bhoomi-alert-critical);
+
+  --color-border-button-default: var(--bhoomi-border-mineral);
+  --color-border-button-hover: var(--bhoomi-border-mineral-strong);
+  --color-border-button-active: rgb(242 246 244 / 0.28);
+  --color-border-error-default: var(--bhoomi-alert-critical);
+  --color-border-table: var(--bhoomi-border-mineral);
+  --color-border-button-group: var(--bhoomi-border-mineral);
+  --color-separator-border: var(--bhoomi-border-mineral);
+  --color-separator-border-strong: var(--bhoomi-border-mineral-strong);
+  --color-border-focus-ring: var(--bhoomi-canopy);
+
+  --color-segmented-control-background: var(--bhoomi-surface-ground);
+  --color-segmented-control-selected-background: var(--bhoomi-surface-elevated);
+  --color-tab-count-selected-background: var(--bhoomi-canopy-subtle);
+
+  --color-state-success-base: var(--bhoomi-canopy-subtle);
+  --color-state-success-text: var(--bhoomi-canopy);
+  --color-status-lime-background: var(--bhoomi-canopy-subtle);
+  --color-status-lime-text: var(--bhoomi-canopy);
+  --color-status-yellow-background: var(--bhoomi-alert-warning-subtle);
+  --color-status-yellow-text: var(--bhoomi-alert-warning);
+  --color-status-orange-background: var(--bhoomi-alert-warning-subtle);
+  --color-status-orange-text: var(--bhoomi-alert-warning);
+  --color-status-rose-background: var(--bhoomi-alert-critical-subtle);
+  --color-status-rose-text: var(--bhoomi-alert-critical);
+
+  --color-chart-1: #10b981;
+  --color-chart-1-active: #059669;
+  --color-chart-2: #34d399;
+  --color-chart-2-active: #10b981;
+  --color-chart-3: #f59e0b;
+  --color-chart-3-active: #d97706;
+  --color-chart-4: #ef4444;
+  --color-chart-4-active: #dc2626;
+  --color-chart-track: var(--bhoomi-surface-elevated);
+  --color-chart-cursor: var(--bhoomi-border-mineral-strong);
+
+  /* ── transitions.dev `.t-*` Motion Token Overrides (Analytical, Low-Bounce) ─ */
+  /* Durations */
+  --duration-stagger: 32ms;
+  --duration-micro: 80ms;
+  --duration-quick: 140ms;
+  --duration-fast: 220ms;
+  --duration-medium: 280ms;
+  --duration-slow: 360ms;
+  --duration-very-slow: 440ms;
+
+  /* Easings (smooth deceleration, minimal overshoot) */
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-linear: linear;
+  --ease-bounce: cubic-bezier(0.34, 1.06, 0.64, 1);
+  --ease-bounce-strong: cubic-bezier(0.34, 1.12, 0.64, 1);
+
+  /* Distances */
+  --distance-micro: 2px;
+  --distance-small: 4px;
+  --distance-base: 6px;
+  --distance-medium: 10px;
+  --distance-large: 20px;
+
+  /* Scales */
+  --scale-large: 0.98;
+  --scale-medium: 0.985;
+  --scale-small: 0.99;
+  --scale-tiny: 0.995;
+
+  /* Blur */
+  --blur-small: 1.5px;
+  --blur-medium: 2.5px;
+  --blur-large: 6px;
+
+  /* `.t-skel` Skeleton loader and reveal tokens */
+  --pulse-dur: 1200ms;
+  --pulse-count: infinite;
+  --pulse-min: 0.45;
+  --reveal-dur: var(--duration-slow);
+  --reveal-blur: var(--blur-small);
+  --reveal-ease: var(--ease-smooth-out);
+}
+
+/* ── Leaflet Map Theme Integration ───────────────────────────────────────── */
+.leaflet-container {
+  background-color: var(--bhoomi-surface-ground);
+  font-family: var(--font-sans);
+  color: var(--bhoomi-text-primary);
+}
+
+.bhoomi-tiles-true-color {
+  filter: brightness(0.84) contrast(1.06) saturate(0.95);
+}
+
+.bhoomi-tiles-ndvi {
+  filter: hue-rotate(48deg) saturate(1.85) contrast(1.18) brightness(0.76);
+}
+
+.leaflet-control-zoom.leaflet-bar {
+  border: 1px solid var(--bhoomi-border-mineral) !important;
+  border-radius: 12px !important;
+  overflow: hidden;
+  box-shadow: var(--shadow-dropdown) !important;
+}
+
+.leaflet-control-zoom.leaflet-bar a {
+  background-color: var(--bhoomi-glass-surface) !important;
+  backdrop-filter: blur(12px);
+  color: var(--bhoomi-text-primary) !important;
+  border-bottom-color: var(--bhoomi-border-mineral) !important;
+}
+
+.leaflet-control-zoom.leaflet-bar a:hover {
+  background-color: var(--bhoomi-surface-elevated) !important;
+}
+
+.leaflet-control-attribution {
+  background: rgb(11 18 16 / 0.78) !important;
+  color: var(--bhoomi-text-tertiary) !important;
+  border-top-left-radius: 8px;
+}
+
+.leaflet-control-attribution a {
+  color: var(--bhoomi-text-secondary) !important;
+}
+
+.leaflet-tooltip {
+  background-color: var(--bhoomi-surface-card) !important;
+  border: 1px solid var(--bhoomi-border-mineral) !important;
+  border-radius: 10px !important;
+  color: var(--bhoomi-text-primary) !important;
+  box-shadow: var(--shadow-dropdown) !important;
+  padding: 4px 10px !important;
+}
+
+.leaflet-tooltip-top::before {
+  border-top-color: var(--bhoomi-border-mineral) !important;
+}
+
+/* ══ Image compare ════════════════════════════════════════ */
+.cmp {
+  /* Local mapping of Bencho tokens to Project Bhoomi's design system */
+  --bg: var(--bhoomi-surface-ground, #0b1210);
+  --card: var(--bhoomi-surface-card, #121c18);
+  --fill-slab: var(--bhoomi-surface-card, #121c18);
+  --fill-on: var(--bhoomi-text-primary, #f2f6f4);
+  --ink: var(--bhoomi-text-primary, #f2f6f4);
+  --font-ui: var(--font-sans, system-ui, -apple-system, sans-serif);
+  --signal: var(--bhoomi-canopy, #10b981);
+
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background: var(--fill-on, var(--ink));
+}
+
+.cmp:focus-visible { box-shadow: 0 0 0 2px var(--signal, #2231dd); }
+
+.cmp-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  -webkit-user-drag: none;
+}
+
+/* no drift now: two separate photographs have to stay exactly in
+   register, or the x-ray stops lining up with the picture */
+.cmp-before { position: absolute; inset: 0; }
+
+/* a side made of anything, not a photograph (Bento's slop tile) */
+.cmp-layer { position: absolute; inset: 0; overflow: hidden; }
+
+.cmp-tag {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(23, 24, 26, 0.36);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: #fff;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  pointer-events: none;
+  letter-spacing: 0em;
+}
+
+.cmp-tag.cmp-right { left: auto; right: 12px; }
+
+/* a label the line has reached is gone: a quick cut, not a fade along the drag */
+.cmp-tag { transition: opacity 120ms ease; }
+
+.cmp-tag[data-off] { opacity: 0; }
+
+/* the line is drawn, so it can bend: a 2px white curve with a
+   soft glow, over the whole block */
+.cmp-line {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.5));
+}
+
+.cmp-line path { fill: none; stroke: #fff; stroke-width: 2; }
+
+.cmp-grip { position: absolute; top: 0; bottom: 0; width: 0; pointer-events: none; }
+
+.cmp-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 36px;
+  height: 36px;
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--fill-slab, var(--card));
+  color: var(--fill-on, var(--ink));
+  box-shadow: 0 2px 12px rgba(23, 24, 26, 0.25);
+  transition: scale 220ms cubic-bezier(0.24, 1.34, 0.38, 1);
+}
+
+.cmp:hover .cmp-knob { scale: 1.08; }
+
+.cmp[data-held] .cmp-knob { scale: 0.9; }
+
+/* Scoped alert coral/amber accent for U-Net segmentation mask controls */
+.bhoomi-unet-accent {
+  --color-accent-500: #ef4444;
+  --color-accent-600: #f59e0b;
+  --color-switch-on-chip-start: #ef4444;
+  --color-switch-on-chip-end: #d97706;
+  --color-border-focus-ring: #ef4444;
+}
